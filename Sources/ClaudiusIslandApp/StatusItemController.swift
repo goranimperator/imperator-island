@@ -40,11 +40,12 @@ final class StatusItemController {
             string: "",
             attributes: [.font: NSFont.systemFont(ofSize: 11, weight: .medium)]
         )
-        updateBadge(app.pendingCount)
+        updateBadge(app.queuedCount)
     }
 
-    /// A red dot in the icon corner while anything waits, drawn into the bitmap so
-    /// it keeps its colour in any menu bar. The pill itself never dims.
+    /// A red dot in the icon corner only while something waits behind the item on
+    /// screen, drawn into the bitmap so it keeps its colour in any menu bar. A single
+    /// arrival is what the island itself shows, so the icon stays plain for it.
     private func updateBadge(_ count: Int) {
         guard let button = statusItem.button else { return }
         button.alphaValue = 1
@@ -91,7 +92,7 @@ final class StatusItemController {
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.layoutChanged() }
             .store(in: &cancellables)
-        app.$pendingCount
+        app.$queuedCount
             .receive(on: RunLoop.main)
             .sink { [weak self] count in self?.updateBadge(count) }
             .store(in: &cancellables)

@@ -12,9 +12,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     @Published var port: UInt16 = 47600
     @Published var interactive = true
     @Published var notificationsAllowed = true
-    /// Drives the menu bar badge. Kept on the delegate so the status item can
-    /// observe it without reaching into the island model.
-    @Published var pendingCount = 0
+    /// Items waiting behind the visible one. Drives the menu bar badge, which only
+    /// marks a real queue and stays quiet for a single arrival.
+    @Published var queuedCount = 0
 
     private var model: IslandModel?
     private var island: IslandController?
@@ -43,7 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         let island = IslandController(model: model)
         model.onChange = { [weak self, weak island] in
             island?.reactToModel()
-            self?.pendingCount = self?.model?.pendingCount ?? 0
+            self?.queuedCount = self?.model?.queued.count ?? 0
         }
         model.onDecision = { [weak self] id, decision in
             guard let self else { return }
