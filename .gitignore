@@ -1,0 +1,11 @@
+.DS_Store
+
+.build/
+build/
+.swiftpm/
+DerivedData/
+
+.freebuff/
+.cloud-attachments/
+
+*.log
