@@ -1,0 +1,180 @@
+import Foundation
+import SQLite3
+import Testing
+@testable import IslandCore
+
+/// The live store cannot be read from a test process without Full Disk Access, so
+/// these tests build the same schema in a temporary file. They cover the parts the
+/// reader controls: cursor semantics, the plist decode, the presented count and the
+/// error mapping.
+@Suite("Notification store reader")
+final class NotificationDatabaseTests {
+    private nonisolated let directory: URL
+    private let database: NotificationDatabase
+
+    init() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("IslandStoreTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let url = directory.appendingPathComponent("db")
+        try Self.makeStore(at: url)
+        self.directory = directory
+        self.database = NotificationDatabase(databaseURL: url)
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    @Test("Reads title, body and the bundle identifier")
+    func readsTitleBodyAndBundleIdentifier() throws {
+        let items = try database.fetch(after: 0)
+        #expect(items.count == 4, "every row in the store is a notification, presented or not")
+        let first = try #require(items.first)
+        #expect(first.bundleIdentifier == "com.apple.MobileSMS")
+        #expect(first.title == "Anna")
+        #expect(first.subtitle == "iMessage")
+        #expect(first.body == "See you at six")
+        #expect(first.id == 1)
+    }
+
+    @Test("Delivery time is Cocoa epoch seconds")
+    func deliveredDateIsCocoaEpoch() throws {
+        let first = try #require(try database.fetch(after: 0).first)
+        // 800_000_000 seconds after 2001-01-01 is 2026-05-22.
+        #expect(abs(first.deliveredAt.timeIntervalSinceReferenceDate - 800_000_000) < 0.001)
+    }
+
+    @Test("The cursor returns only newer records")
+    func cursorReturnsOnlyNewerRecords() throws {
+        let later = try database.fetch(after: 3)
+        #expect(later.count == 1)
+        #expect(later.first?.id == 4)
+        #expect(later.first?.title == "Another bounce")
+    }
+
+    @Test("Every record after the cursor comes back")
+    func everyRecordAfterTheCursorComesBack() throws {
+        let later = try database.fetch(after: 1)
+        #expect(later.map(\.id) == [2, 3, 4], "the unpresented row is delivered too")
+    }
+
+    @Test("Rows macOS did not present are counted, not dropped")
+    func unpresentedRowsAreCounted() throws {
+        let page = try database.fetchPage(after: 0)
+        #expect(page.rawRecords == 4)
+        #expect(page.silencedRecords == 1)
+        #expect(page.newestRecordID == 4)
+    }
+
+    @Test("The newest row is the max record id")
+    func maxRecordIDIsTheNewestRow() throws {
+        #expect(try database.maxRecordID() == 4)
+    }
+
+    @Test("A missing store is reported as missing")
+    func missingStoreIsReportedAsMissing() {
+        let gone = NotificationDatabase(databaseURL: directory.appendingPathComponent("nope"))
+        #expect(throws: NotificationDatabase.AccessError.missing) {
+            try gone.fetch(after: 0)
+        }
+    }
+
+    @Test("Resolve never invents a store")
+    func resolveRefusesAPathWithNoStore() throws {
+        let bogus = directory.appendingPathComponent("bogus/db")
+        try FileManager.default.createDirectory(
+            at: bogus.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        if case .found = NotificationDatabase.resolve(candidates: [bogus]) {
+            Issue.record("a missing file must not resolve to a store")
+        }
+    }
+
+    // MARK: - Fixture
+
+    private static func makeStore(at url: URL) throws {
+        var handle: OpaquePointer?
+        try #require(sqlite3_open(url.path, &handle) == SQLITE_OK)
+        let store = try #require(handle)
+        defer { sqlite3_close(store) }
+
+        try exec(store, "CREATE TABLE app (app_id INTEGER PRIMARY KEY, identifier TEXT)")
+        try exec(store, """
+            CREATE TABLE record (
+                rec_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                app_id INTEGER,
+                uuid TEXT,
+                data BLOB,
+                delivered_date REAL,
+                presented INTEGER
+            )
+            """)
+        try exec(store, "INSERT INTO app (app_id, identifier) VALUES (1, 'com.apple.MobileSMS')")
+        try exec(store, "INSERT INTO app (app_id, identifier) VALUES (2, 'com.apple.logic10')")
+
+        try insert(
+            store,
+            appID: 1,
+            date: 800_000_000,
+            presented: 1,
+            payload: ["req": ["titl": "Anna", "subt": "iMessage", "body": "See you at six"]]
+        )
+        // Delivered to the store but never presented: what a Focus does to a banner.
+        // It is still a real notification and still reaches the island.
+        try insert(
+            store,
+            appID: 1,
+            date: 800_000_010,
+            presented: 0,
+            payload: ["req": ["titl": "Hidden", "body": "not shown"]]
+        )
+        try insert(
+            store,
+            appID: 2,
+            date: 800_000_020,
+            presented: 1,
+            payload: ["req": ["titl": "Bounce finished", "body": "Song: Theme"]]
+        )
+        try insert(
+            store,
+            appID: 2,
+            date: 800_000_030,
+            presented: 1,
+            payload: ["req": ["titl": "Another bounce", "body": "Song: Theme"]]
+        )
+    }
+
+    private static func insert(
+        _ store: OpaquePointer,
+        appID: Int64,
+        date: Double,
+        presented: Int,
+        payload: [String: Any]
+    ) throws {
+        let data = try PropertyListSerialization.data(fromPropertyList: payload, format: .binary, options: 0)
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        let sql = "INSERT INTO record (app_id, uuid, data, delivered_date, presented) VALUES (?, ?, ?, ?, ?)"
+        try #require(sqlite3_prepare_v2(store, sql, -1, &statement, nil) == SQLITE_OK)
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        sqlite3_bind_int64(statement, 1, appID)
+        sqlite3_bind_text(statement, 2, "uuid-\(date)", -1, transient)
+        data.withUnsafeBytes { buffer in
+            sqlite3_bind_blob(statement, 3, buffer.baseAddress, Int32(data.count), transient)
+        }
+        sqlite3_bind_double(statement, 4, date)
+        sqlite3_bind_int(statement, 5, Int32(presented))
+        try #require(sqlite3_step(statement) == SQLITE_DONE)
+    }
+
+    private static func exec(_ store: OpaquePointer, _ sql: String) throws {
+        var message: UnsafeMutablePointer<CChar>?
+        guard sqlite3_exec(store, sql, nil, nil, &message) == SQLITE_OK else {
+            let text = message.map { String(cString: $0) } ?? "unknown"
+            sqlite3_free(message)
+            throw NSError(domain: "fixture", code: 1, userInfo: [NSLocalizedDescriptionKey: text])
+        }
+    }
+}

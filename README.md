@@ -1,53 +1,136 @@
-# Claudius Island
+# Imperator Island
 
-A menu bar app for macOS that turns Claude Code notifications into a Dynamic Island style panel at the top of the screen, and lets you answer permission requests without leaving the app you are in.
+A menu bar app for macOS that turns notifications from every app into a Dynamic Island style pill at the top of the screen, and opens the app that sent one when you click it.
+
+Started from the Claudius Island codebase, kept for its island geometry and menu bar panel. Everything that knew about Claude Code hooks is gone.
 
 ## What it does
 
-Claude Code sends hook events to a local HTTP receiver. The island stays hidden until one arrives, then opens in three steps:
+1. macOS writes each delivered notification to a store on disk.
+2. The app reads that store half a second at a time and picks up whatever is new.
+3. The island expands from nothing into a black pill with the sending app's icon on the left and as much of the title and summary as fits beside it, capped at 300 points, with an ellipsis where the text runs out.
+4. It collapses on its own after 1 to 5 seconds, set in Settings.
+5. A click on the pill opens the app that sent the notification.
+6. A swipe down opens a preview with the full text and an Open app button. A swipe up dismisses.
 
-1. A request arrives from Claude.
-2. The island expands from nothing into a small black pill that names the request type and the project.
-3. Clicking the pill expands it to 300 points wide with the full detail and the actions.
-4. Approving or denying answers Claude over the same hook connection. Claude never becomes the active app, and a fullscreen space is not left.
+Notifications that arrive while one is showing queue up and each gets the full display time.
 
-When Claude Desktop is the frontmost app, events that need no answer (a finished task, an error, a plain notification) do not open the island and post no system notification, because Claude's own window already shows them. Permission requests and questions always open it: the hook is holding the connection and Claude cannot continue without a decision.
+| Gesture | Result |
+|---|---|
+| Click the pill | Opens the sending app, island closes |
+| Swipe down | Preview: full text, time, Open app, Dismiss |
+| Swipe up | Dismiss |
+| Click elsewhere | Dismiss |
+| Escape | Dismiss |
+| Click in preview | Nothing. The buttons are the actions there |
 
-Request types:
+## Settings
 
-| Type | Source | Actions |
-|---|---|---|
-| Needs approval | `PermissionRequest` hook | Allow, Deny |
-| Question | `PermissionRequest` for `AskUserQuestion` | One button per option, plus Skip |
-| Task complete | `Stop` hook | Dismiss |
-| Error | `StopFailure` hook | Dismiss |
+**General**
+- Keep on screen: 1, 2, 3, 4 or 5 seconds.
+- Open at Login.
+- Access: Full Disk Access state, a button to open that pane, and Check again.
+- Native banners: a button to the Notifications pane.
+- Test notification.
+
+**Apps**
+- Every installed app with a switch. On means the island shows it; off means its notifications are dropped before they reach the island.
+- Search field, and Choose Apps… for a bundle the scan cannot reach.
+- A section for bundle identifiers the store has shown that the scan did not find, so a web app is never invisible here.
+- Scan external drives, on by default, three levels below the drive root.
+
+## The part macOS does not allow
+
+There is no public API for reading another app's notifications. `UNUserNotificationCenter` only ever returns the caller's own. The app therefore reads the system store:
+
+```
+~/Library/Group Containers/group.com.apple.usernoted/db2/db
+```
+
+Sequoia and later keep it there; older systems used `$(getconf DARWIN_USER_DIR)/com.apple.notificationcenter/db2/db`, and both are probed.
+
+Three consequences, stated because they shape what you see:
+
+- **Full Disk Access is required.** Without it the store cannot even be listed. Settings says so, and offers the pane and a re-check. A rebuild of the ad-hoc signed bundle can drop the grant; if the island goes quiet after `make bundle`, re-add the app in that pane.
+- **The store is written a few seconds after the banner is drawn.** The island can therefore appear a few seconds after the notification was delivered. A notification the sender withdraws inside that window never reaches the island at all.
+- **Turning notifications off does not work.** With Allow notifications off, macOS never delivers the notification, so nothing is written and there is nothing to read. The way to keep the island as the only place a notification appears is to turn off Desktop for each app in Notifications and leave Allow notifications and Notification Center on.
+
+## Clicking through to the notification
+
+The store carries text and a bundle identifier, nothing that names a row inside Mail, Messages or Logic. So a click raises the app that sent the notification, with its windows: a running app is activated, a closed one is launched. Selecting that exact message or bounce inside the app is not something macOS offers a third party.
+
+## Toolchain
+
+Newest of everything, no version held back:
+
+| Thing | Value |
+|---|---|
+| macOS | 27.2.1, arm64 |
+| Swift | 6.4.2 |
+| `swift-tools-version` | 6.4 |
+| `platforms` | `.macOS("27.2")`, which also stamps `sdk 27.2` into the binary |
+| Language mode | Swift 6 in every target |
+| Isolation | `defaultIsolation(MainActor.self)` for the app target |
+| State | Observation (`@Observable`), no Combine and no `ObservableObject` |
+| Tests | Swift Testing (`@Suite`, `@Test`, `#expect`), no XCTest |
+
+Check the stamp after a build:
+
+```sh
+otool -l build/ImperatorIsland.app/Contents/MacOS/ImperatorIsland | awk '/LC_BUILD_VERSION/,/^$/' | grep -E "minos|sdk"
+```
+
+Expect `minos 27.2` and `sdk 27.2`.
 
 ## Build and run
 
 ```sh
 make bundle
-open build/ClaudiusIsland.app
+open build/ImperatorIsland.app
 ```
 
-To put a fresh copy on the Desktop as `Claudius Island.app`:
+The bundle is signed with a fixed identity, `Imperator Dev`, not ad hoc, and the
+identity is checked before the build starts. Reason: Full Disk Access is a TCC grant
+keyed to the bundle path plus the code requirement. An ad-hoc requirement contains
+the cdhash, so every rebuild looks like a different app and the grant is dropped.
+With a certificate the requirement names the certificate, the grant survives.
+
+```sh
+codesign -d -r- build/ImperatorIsland.app
+# designated => identifier "com.goran.ImperatorIsland" and certificate root = H"f394..."
+```
+
+Another identity name, for a machine without that certificate:
+
+```sh
+make bundle SIGN_IDENTITY="Apple Development: your name (TEAMID)"
+```
+
+A fresh copy on the Desktop as `Imperator Island.app`:
 
 ```sh
 make desktop
 ```
 
-The app is a menu bar item with a USB-C glyph. Quit is in that menu. It has no Dock icon (`LSUIElement`).
+Install into `/Applications` and use that copy:
 
-## Install the hooks
+```sh
+make install
+```
 
-The app writes its token to `~/Library/Application Support/ClaudiusIsland/token` with mode `600`. The hook reads the token from that file, so the token is never stored in `settings.json`, which you keep in git.
+The installed path never changes between builds, which is what makes the Full Disk
+Access grant below keep working. `make install` quits a running copy first, so two
+menu bar items never appear. `make uninstall` removes it.
 
-1. In the app menu, open Settings and press **Save hook script**. That writes `~/.claude/hooks/claudius-island.sh` with mode `755`.
-2. Press **Copy hook JSON** and merge it into the `hooks` object in `~/.claude/settings.json`.
-3. Restart the Claude Code session so the hooks are read.
+Granting Full Disk Access, once:
 
-The JSON uses `type: "command"` rather than `type: "http"`. Reason: an `http` hook with `allowedEnvVars` needs `NOTIFY_APP_TOKEN` in the Claude Code process environment, and a GUI launched app on macOS does not inherit shell variables. The script reads the token from a file instead, which removes that failure mode entirely.
+1. Open System Settings, Privacy and Security, Full Disk Access.
+2. Click `+`, then choose `Imperator Island` in Applications. Finder's Go to Folder
+   (`Shift` `Command` `G`) reaches `/Applications/Imperator Island.app`.
+3. Switch it on. The app is already running; press Check again in its Settings if the
+   island does not pick it up within a few seconds.
 
-The `PermissionRequest` timeout is 600 seconds because the connection is held open while you decide. Lower it if you want Claude to fall back to its own prompt sooner.
+The app is a menu bar item with a capsule glyph and no Dock icon (`LSUIElement`). Quit is in that menu.
 
 ## Verification
 
@@ -55,31 +138,20 @@ The `PermissionRequest` timeout is 600 seconds because the connection is held op
 swift test
 ```
 
-43 tests, including live loopback HTTP:
+29 tests:
 
-- parser, strict `Content-Length`, oversized body, transfer encoding rejection
-- constant time token compare, missing and wrong token give 401 and store nothing
-- non decision paths always answer with an empty body and status 204
-- a `PermissionRequest` is held open, and returns the documented JSON only after a decision
-- no decision within the timeout gives an empty 204, which leaves Claude's normal prompt in place
-- the receiver refuses to start on anything but loopback
-- category mapping for all four signals, unknown types, unknown fields, wrongly typed fields
-- dedupe of `PermissionRequest` plus `permission_prompt`, store round trip, question parsing, template icon
+- store reader against a fixture database with the real schema: cursor semantics, Cocoa epoch dates, the `presented` count, missing file versus unreadable, bundle identifier join
+- plist decode: the `req` shape macOS writes, a wrapped shape, long key spellings, empty strings, garbage input, the nesting cap
+- swipe direction with and without natural scrolling, threshold, multi-event accumulation
+- pill width clamping and the macOS text limits
+- the menu bar glyph as a template image, and its red badge
 
-## Decisions that differ from the brief
-
-- **Interactive.** The brief defines a read-only observer and forbids any decision payload. You chose the opposite for permission requests, so the island returns `hookSpecificOutput.decision.behavior` of `allow` or `deny`. That is the documented `PermissionRequest` output shape. Nothing else is ever written to the wire.
-- **Answering a question.** `AskUserQuestion` has no answer channel in hooks. The island sends a `deny` whose `message` carries the chosen option, which makes the model read the answer and continue. The cost is one denied tool call in the transcript.
-- **No Dock badge.** The brief asks for badges, but a menu bar app with `LSUIElement` has no Dock tile to badge. Category levels are therefore banner or off, not a badge.
-- **No `notification_type` timing experiments.** Both `PermissionRequest` and `permission_prompt` are shown, deduplicated within 8 seconds per session and tool name. 8 seconds covers the observed 6 second gap and still lets a genuinely new request through.
-
-## Animation
-
-The island geometry is driven by a spring integrator at 120 Hz, stiffness 320, damping 26, which is a response of about 0.36 s with 0.80 damping. Content transitions use the same spring, so the window and its contents move as one object. Matching Apple's island exactly is not verifiable without their source; these parameters reproduce the shape of the motion, not a bit exact copy.
+The live store is not read in tests: it needs Full Disk Access, which a test process has no business holding. The fixture uses the schema the store is known to have, not a copy.
 
 ## Known limits
 
-- Only Claude Code sessions in the Claude Desktop app emit hooks. Plain chat in `Claude.app` has no hook channel.
-- The island cannot jump into the Claude session, because that is not possible from outside the app.
-- `tool_input` and `last_assistant_message` can contain secrets. They are stored only in `~/Library/Application Support/ClaudiusIsland/events.json` and are never logged.
-- The token lives only in the token file the hook script reads. A Keychain copy was removed because reading it could block the launching thread.
+- Notifications are read, not intercepted. See above for latency and for why turning an app's notifications off silences the island too.
+- Nothing is archived. The island shows what arrives while it is running, and on launch it resumes from the last row it read, at most five rows back. A notification that lands while the app is closed or being rebuilt is shown when it opens again.
+- Apps that put no text in a notification show only their name.
+- A Focus mode silences the banner, not the record. macOS still writes the row and marks it not presented. The island shows it anyway, so Do Not Disturb does not hide notifications from the island. The same flag is set on banners that were drawn, which is why it is not used as a filter.
+- The store format is undocumented. The parser accepts the known shapes and drops a record it cannot read rather than stalling the stream.
