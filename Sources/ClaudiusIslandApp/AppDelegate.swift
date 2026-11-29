@@ -162,11 +162,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
         let questions = QuestionParser.parse(toolInputJSON: payload.toolInputJSON)
         let wantsDecision = category == .permissionRequest && interactive
+        // Claude's own window already shows what it just finished, so a finished task
+        // only repeats itself there. Requests that need an answer still come through:
+        // the hook is holding the connection open and Claude cannot proceed without
+        // the decision, so hiding those would leave it waiting silently.
+        let claudeIsFrontmost = Self.claudeIsFrontmost
+        if !wantsDecision, claudeIsFrontmost { return }
         model?.present(stored: stored, pendingRequestId: wantsDecision ? pendingId : nil, questions: questions, toolInput: payload.toolInputJSON)
 
-        if NSApp.isActive == false {
+        if NSApp.isActive == false, !claudeIsFrontmost {
             Notifier.post(title: stored.title, body: String(stored.body.prefix(180)), category: category)
         }
+    }
+
+    /// Matched on the bundle identifier seen in `lsappinfo`, with the display name as
+    /// a fallback for builds that rename theirs.
+    private static var claudeIsFrontmost: Bool {
+        guard let app = NSWorkspace.shared.frontmostApplication else { return false }
+        if let id = app.bundleIdentifier?.lowercased(), id.contains("anthropic") { return true }
+        return app.localizedName == "Claude"
     }
 
     func sendTestEvent() {

@@ -11,6 +11,8 @@ Claude Code sends hook events to a local HTTP receiver. The island stays hidden 
 3. Clicking the pill expands it to 300 points wide with the full detail and the actions.
 4. Approving or denying answers Claude over the same hook connection. Claude never becomes the active app, and a fullscreen space is not left.
 
+When Claude Desktop is the frontmost app, events that need no answer (a finished task, an error, a plain notification) do not open the island and post no system notification, because Claude's own window already shows them. Permission requests and questions always open it: the hook is holding the connection and Claude cannot continue without a decision.
+
 Request types:
 
 | Type | Source | Actions |
