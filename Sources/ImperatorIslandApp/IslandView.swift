@@ -57,6 +57,11 @@ struct IslandView: View {
                 // Entry, exit and hover scale the whole island from the top centre in
                 // one layer transform, owned by the hosting view. Doing it here scaled
                 // the content inside a glass that kept its size.
+                // One layer for the whole island. The entry and exit scale is a layer
+                // transform on the hosting view, and the glass effect is composited by
+                // the system: without flattening it here the glass kept its size while
+                // the window vanished, which read as the island blinking out.
+                .compositingGroup()
                 .animation(shapeAnimation, value: expanded)
                 .animation(reduceMotion ? IslandMotion.reduceMotion : IslandMotion.widthChange, value: model.contentWidth)
                 .animation(reduceMotion ? IslandMotion.reduceMotion : IslandMotion.hover, value: model.isPointerInside)

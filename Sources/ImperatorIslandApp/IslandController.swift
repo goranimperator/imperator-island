@@ -150,11 +150,13 @@ final class IslandContentView: NSView {
         CATransaction.commit()
     }
 
-    /// Same scale, animated. `from` is read from the presentation layer so a close in
-    /// the middle of an entry starts where the eye already sees it.
-    func animateScale(to scale: CGFloat, duration: TimeInterval) {
+    /// Same scale, animated. `start` is only given by an entry, which has to begin at
+    /// zero even when a layout has already reset the layer to full size. Otherwise the
+    /// animation starts where the eye already sees it, so a close mid entry continues
+    /// from the presented scale.
+    func animateScale(to scale: CGFloat, from start: CGFloat? = nil, duration: TimeInterval) {
         guard let layer = hosting.layer else { return }
-        let from = (layer.presentation()?.value(forKeyPath: "transform.scale") as? CGFloat) ?? 1
+        let from = start ?? (layer.presentation()?.value(forKeyPath: "transform.scale") as? CGFloat) ?? 1
         let animation = CABasicAnimation(keyPath: "transform.scale")
         animation.fromValue = from
         animation.toValue = scale
@@ -361,13 +363,13 @@ final class IslandController {
         panel.onEscape = { [weak self] in
             guard let self else { return }
             self.logger.info("dismiss: escape")
-            self.model.dismiss()
+            self.dismissIsland()
         }
         panel.onScrollClose = { [weak self] in
             guard let self else { return }
             if self.model.phase == .expanded && self.listIsScrollable { return }
             self.logger.info("dismiss: swipe up")
-            self.model.dismiss()
+            self.dismissIsland()
         }
         panel.onScrollExpand = { [weak self] in
             guard let self else { return }
@@ -391,7 +393,7 @@ final class IslandController {
                 guard let self, self.model.item != nil else { return }
                 if self.panel.frame.contains(NSEvent.mouseLocation) { return }
                 self.logger.info("dismiss: click outside the island")
-                self.model.dismiss()
+                self.dismissIsland()
             }
         }
 
@@ -402,7 +404,7 @@ final class IslandController {
             guard let self, self.model.item != nil else { return event }
             if event.window === self.panel { return event }
             self.logger.info("dismiss: click in another of our windows")
-            self.model.dismiss()
+            self.dismissIsland()
             return event
         }
     }
@@ -474,7 +476,7 @@ final class IslandController {
             panel.orderFrontRegardless()
             startPointerTracking()
             startAssertions()
-            content.animateScale(to: 1, duration: IslandMotion.pillInDuration)
+            content.animateScale(to: 1, from: 0, duration: IslandMotion.pillInDuration)
             model.presentScale = 1
             logger.info("island shown, monitors \(self.activeMonitorCount)")
             return
@@ -557,7 +559,10 @@ final class IslandController {
             guard let self, !Task.isCancelled else { return }
             guard self.model.phase == .collapsed else { return }
             self.logger.info("dismiss: \(reason, privacy: .public)")
-            self.model.dismiss()
+            // The item stays in the model until the panel is off screen. Clearing it
+            // first emptied the hosted tree during the shrink, which reset the layer and
+            // made the island vanish instead of scaling back.
+            self.beginClose(dismissing: true)
         }
     }
 
@@ -617,7 +622,18 @@ final class IslandController {
 
     /// Scales back into the top centre point before the panel leaves the screen,
     /// so the exit is the exact reverse of the entry.
-    private func beginClose() {
+    /// Every dismissal goes through the same exit: the content stays on screen for the
+    /// shrink and the item leaves the model only once the panel is down. Clearing it
+    /// first emptied the hosted tree mid animation and the island vanished.
+    private func dismissIsland() {
+        if panel.isVisible, !closing {
+            beginClose(dismissing: true)
+        } else {
+            model.dismiss()
+        }
+    }
+
+    private func beginClose(dismissing: Bool = false) {
         guard panel.isVisible, !closing else { return }
         closing = true
         scheduledItemID = nil
@@ -635,6 +651,7 @@ final class IslandController {
             self.hidePanel()
             self.closing = false
             self.model.presentScale = 0
+            if dismissing { self.model.dismiss() }
             // Only now, with the panel off screen, may the next item come up. The
             // short beat keeps the close and the entry from landing in the same
             // frame, which read as a flicker instead of two separate islands.
