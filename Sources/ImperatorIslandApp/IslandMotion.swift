@@ -9,41 +9,26 @@ enum IslandMotion {
     /// 0.80 damping the island was tuned with.
     static let bounce: Double = 0.20
     static var animation: Animation { .spring(duration: duration, bounce: bounce) }
+
+    // The table in Sanningens siffror, one value per movement.
+    static let pillIn = Animation.smooth(duration: 0.26)
+    /// The same entry, as a plain duration for the layer transform that scales the whole
+    /// island, glass included.
+    static let pillInDuration: Double = 0.26
+    static let widthChange = Animation.smooth(duration: 0.22)
+    static let hover = Animation.interactiveSpring(response: 0.22, dampingFraction: 0.7)
+    static let rowIn = Animation.spring(response: 0.20, dampingFraction: 0.90)
+    static let rowOut = Animation.spring(response: 0.20, dampingFraction: 0.90)
+    static let panelClose = Animation.smooth(duration: 0.24)
+    static let reduceMotion = Animation.linear(duration: 0.12)
+    static let rowInStagger: Double = 0.018
 }
 
 enum IslandMetrics {
     static let collapsedWidth: CGFloat = 208
-    static let collapsedHeight: CGFloat = 34
+    /// Measured, not guessed: 43 pt from `NSHostingView.fittingSize` on a maximal
+    /// text line. The checklist's Sanningens siffror carry the same number.
+    static let collapsedHeight: CGFloat = 43
     static let expandedWidth: CGFloat = 300
     static let topMargin: CGFloat = 17
-    static let cornerCollapsed: CGFloat = 17
-    static let cornerExpanded: CGFloat = 26
-}
-
-struct Spring {
-    var value: CGFloat
-    var target: CGFloat
-    var velocity: CGFloat = 0
-    let stiffness: CGFloat
-    let damping: CGFloat
-
-    init(value: CGFloat, stiffness: CGFloat = 320, damping: CGFloat = 26) {
-        self.value = value
-        self.target = value
-        self.stiffness = stiffness
-        self.damping = damping
-    }
-
-    mutating func step(dt: CGFloat) -> CGFloat {
-        let force = -stiffness * (value - target) - damping * velocity
-        velocity += force * dt
-        value += velocity * dt
-        if abs(value - target) < 0.15 && abs(velocity) < 0.5 {
-            value = target
-            velocity = 0
-        }
-        return value
-    }
-
-    var isSettled: Bool { value == target && velocity == 0 }
 }

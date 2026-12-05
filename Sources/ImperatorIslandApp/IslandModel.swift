@@ -23,27 +23,55 @@ final class IslandModel {
         }
     }
 
+    /// What the Clear all button shows. The work itself lives outside the model, since
+    /// it stops a system daemon; the model only carries the state the button draws.
+    enum ClearState: Equatable {
+        case idle
+        case clearing
+        case failed(String)
+    }
+
     var phase: Phase = .hidden
+    var clearState: ClearState = .idle
+    /// Set by the controller from the screen the island is on, so the list never
+    /// grows past half of it.
+    var listMaxHeight: CGFloat = 400
+    /// Set by the controller's pointer tracking. Hover belongs to the form, never to the
+    /// empty rectangle around it.
+    var isPointerInside = false
     /// 0 while hidden, 1 while shown. The panel is already at its final size when
     /// this animates, so the presentation is a compositor scale instead of a
     /// window resize per frame.
     var presentScale: CGFloat = 0
     var item: Item?
     var queued: [Item] = []
-    var contentWidth: CGFloat = IslandMetrics.expandedWidth
+    /// The row opened inside the list, if any. One at a time: a second swipe on
+    /// another row opens that one and closes the first.
+    var detailRowID: Int64?
+    /// Starts at the panel's own starting width, so the first, offscreen layout is not
+    /// a 300 pt wide tree inside a 208 pt window, drawn clipped until the first
+    /// presentation sets the real width.
+    var contentWidth: CGFloat = IslandMetrics.collapsedWidth
 
     var onChange: (() -> Void)?
+    /// The height the island actually drew. The controller asserts that the window
+    /// holds it on every frame, which is what catches a morph that clips.
+    var onContentHeight: ((CGFloat) -> Void)?
     /// Queue only changed. Kept apart from `onChange` because the island must not
     /// re-measure or restart its countdown for something it is not showing yet.
     var onQueueChange: (() -> Void)?
     var onOpen: ((Item) -> Void)?
+    var onClearAll: (() -> Void)?
+    /// Only one click may be waiting to open an app.
+    private var pendingOpen: Task<Void, Never>?
+    private var clickState = PillClickState()
 
     func present(_ notification: IslandNotification, appName: String) {
         let newItem = Item(id: notification.id, notification: notification, appName: appName)
         if item != nil {
             // One at a time. A burst of notifications queues up and each gets the
             // full display time, which is what a stack of banners does too.
-            queued.append(newItem)
+            queued = QueueTrim.keepNewest(queued + [newItem])
             onQueueChange?()
             return
         }
@@ -58,10 +86,99 @@ final class IslandModel {
         onChange?()
     }
 
+    /// Back from the list to the pill, with the item still showing. The counterpart to
+    /// `expand`, and the shrinking half of the morph.
+    func collapse() {
+        guard item != nil, phase == .expanded else { return }
+        phase = .collapsed
+        detailRowID = nil
+        onChange?()
+    }
+
+    /// The queue as the list draws it: what is showing, then what waits.
+    var rows: [Item] {
+        var all: [Item] = []
+        if let item { all.append(item) }
+        all.append(contentsOf: queued)
+        return all
+    }
+
+    /// Height of every row as drawn. An opened row is measured from its own text, the
+    /// rest are the fixed row height.
+    var rowHeights: [CGFloat] {
+        let textWidth = max(0, contentWidth - 68)
+        return rows.map { row in
+            guard row.id == detailRowID else { return IslandLayout.queueRowHeight }
+            return IslandLayout.detailRowHeight(
+                title: row.notification.title.isEmpty ? row.appName : row.notification.title,
+                body: row.notification.body,
+                width: textWidth
+            )
+        }
+    }
+
+    var listHeight: CGFloat {
+        let heights = rowHeights.reduce(0, +)
+        let gaps = CGFloat(max(0, rowHeights.count - 1)) * IslandLayout.rowSpacing
+        return min(listMaxHeight, heights + gaps)
+    }
+
+    /// A swipe down on an opened list. The row under the pointer opens or closes; a
+    /// gesture outside the rows closes whatever was open.
+    func toggleDetail(for id: Int64?) {
+        guard phase == .expanded else { return }
+        if let id, rows.contains(where: { $0.id == id }) {
+            detailRowID = detailRowID == id ? nil : id
+        } else {
+            detailRowID = nil
+        }
+        onChange?()
+    }
+
+    /// A click on the pill. The rule lives in `PillClickState`; the model only owns the
+    /// timer it asks for.
+    func handleClick(clickCount: Int) {
+        guard item != nil else { return }
+        switch clickState.click(count: clickCount, doubleClickInterval: NSEvent.doubleClickInterval) {
+        case .waitForSecondClick(let seconds):
+            pendingOpen?.cancel()
+            pendingOpen = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(seconds))
+                guard let self, !Task.isCancelled else { return }
+                self.pendingOpen = nil
+                guard self.clickState.waitElapsed() == .openApp else { return }
+                self.open()
+            }
+        case .showList:
+            pendingOpen?.cancel()
+            pendingOpen = nil
+            expand()
+        case .openApp, .ignore:
+            break
+        }
+    }
+
+    /// The island closed or was dismissed while a click was waiting, so the wait must
+    /// not open an app afterwards.
+    private func cancelPendingOpen() {
+        pendingOpen?.cancel()
+        pendingOpen = nil
+        clickState.cancelWait()
+    }
+
+    /// A row in the list. The path is the pill's: open the sender and let go of its
+    /// entries. The activation listener would do the same a moment later, and doing it
+    /// here keeps the row from lingering if the app takes its time coming forward.
+    func openRow(_ row: Item) {
+        onOpen?(row)
+    }
+
     /// Swipe up, a click elsewhere, or the auto collapse timer.
     func dismiss() {
         guard item != nil else { return }
+        cancelPendingOpen()
         item = nil
+        detailRowID = nil
         phase = .hidden
         onChange?()
     }
@@ -72,12 +189,73 @@ final class IslandModel {
         onOpen?(item)
     }
 
-    func clearQueue() {
+    /// Record ids the island is showing or holding. The reader checks these against
+    /// the store after every read.
+    var activeRecordIDs: [Int64] {
+        var ids = queued.map(\.id)
+        if let item { ids.append(item.id) }
+        return ids
+    }
+
+    /// Every entry from an app that just came to the front. This is the rule the whole
+    /// app is built on: the island shows what you have not seen, and opening the sender
+    /// means you have seen it.
+    @discardableResult
+    func removeAll(bundleIdentifier: String) -> Bool {
+        let before = queued.count
+        queued.removeAll {
+            BundleMatch.matches(activated: bundleIdentifier, bundleIdentifier: $0.notification.bundleIdentifier)
+        }
+        var removedCurrent = false
+        if let item,
+           BundleMatch.matches(activated: bundleIdentifier, bundleIdentifier: item.notification.bundleIdentifier) {
+            self.item = nil
+            phase = .hidden
+            removedCurrent = true
+        }
+        guard queued.count != before || removedCurrent else { return false }
+        onQueueChange?()
+        onChange?()
+        return true
+    }
+
+    /// Entries whose row is gone from the store, which is what clearing the banner in
+    /// Notification Center does.
+    @discardableResult
+    func removeQueued(recordIDs: Set<Int64>) -> Bool {
+        guard !recordIDs.isEmpty else { return false }
+        let before = queued.count
+        queued = QueueTrim.removing(recordIDs: recordIDs, from: queued, id: \.id)
+        var removedCurrent = false
+        if let item, recordIDs.contains(item.id) {
+            self.item = nil
+            phase = .hidden
+            removedCurrent = true
+        }
+        guard queued.count != before || removedCurrent else { return false }
+        onQueueChange?()
+        onChange?()
+        return true
+    }
+
+    /// Clear all: the queue goes at once and the notification centre follows. One entry
+    /// point, taken by both the button in the list and the one in the menu, so neither
+    /// can ever clear half of it.
+    func requestClearAll() {
+        guard clearState != .clearing else { return }
+        clearState = .clearing
+        cancelPendingOpen()
         queued.removeAll()
         item = nil
+        detailRowID = nil
         phase = .hidden
         onQueueChange?()
         onChange?()
+        onClearAll?()
+    }
+
+    func finishClear(_ state: ClearState) {
+        clearState = state
     }
 
     /// Pops the next waiting item once the island has closed. No-op when something
@@ -85,6 +263,7 @@ final class IslandModel {
     func presentNext() {
         guard item == nil, !queued.isEmpty else { return }
         item = queued.removeFirst()
+        detailRowID = nil
         phase = .collapsed
         onQueueChange?()
         onChange?()

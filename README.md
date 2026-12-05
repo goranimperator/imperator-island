@@ -15,6 +15,8 @@ Started from the Claudius Island codebase, kept for its island geometry and menu
 
 Notifications that arrive while one is showing queue up and each gets the full display time.
 
+Resting the pointer on the pill pauses the countdown, so there is time to click it. The pause is capped at ten seconds; after that the countdown resumes even with the pointer still there, and the island never stays on screen forever.
+
 | Gesture | Result |
 |---|---|
 | Click the pill | Opens the sending app, island closes |
@@ -23,6 +25,15 @@ Notifications that arrive while one is showing queue up and each gets the full d
 | Click elsewhere | Dismiss |
 | Escape | Dismiss |
 | Click in preview | Nothing. The buttons are the actions there |
+
+## Clear all
+
+The button at the bottom of the queue clears the whole notification centre, not just the rows the island is holding. It cannot be undone. It floats over the list's bottom band, and rows fade out before they reach it.
+
+- The queue empties and the reader's cursor resets, so the next notification that arrives is shown instead of skipped.
+- The app's own delivered notifications are removed.
+- The notification daemon is stopped, the rows in its store are deleted, and the daemon and Notification Center are started again.
+- Two seconds later the store is read back. If a step failed, or rows are still there, the button says "Clear failed" with the reason instead of claiming success.
 
 ## Settings
 

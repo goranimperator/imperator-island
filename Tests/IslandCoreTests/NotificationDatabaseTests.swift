@@ -67,6 +67,15 @@ final class NotificationDatabaseTests {
         #expect(page.newestRecordID == 4)
     }
 
+    @Test("A row that left the store is reported missing")
+    func vanishedRowIsReportedMissing() throws {
+        // Rows 1 to 4 are in the fixture, 99 never was: what clearing a notification in
+        // Notification Center leaves behind from the reader's point of view.
+        let missing = try database.missingRecordIDs(from: [1, 2, 3, 4, 99])
+        #expect(missing == [99])
+        #expect(try database.missingRecordIDs(from: [1, 2, 3, 4]).isEmpty)
+    }
+
     @Test("The newest row is the max record id")
     func maxRecordIDIsTheNewestRow() throws {
         #expect(try database.maxRecordID() == 4)

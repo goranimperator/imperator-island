@@ -34,6 +34,13 @@ struct SettingsView: View {
                         .pickerStyle(.segmented)
                         .labelsHidden()
                         .frame(width: 220)
+                        // The number rolls to its new value instead of swapping, so a
+                        // change reads as a change and not as a redraw.
+                        Text(verbatim: "\(settings.displaySeconds) s")
+                            .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                            .contentTransition(.numericText())
+                            .animation(.snappy, value: settings.displaySeconds)
+                            .frame(width: 34, alignment: .trailing)
                     }
                     Text("The island collapses on its own after this many seconds. A preview opened with a swipe down stays until you close it.")
                         .font(.system(size: 10))

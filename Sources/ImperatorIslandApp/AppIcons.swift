@@ -7,6 +7,10 @@ import Foundation
 enum AppIcons {
     private static var names: [String: String] = [:]
     private static var images: [String: NSImage] = [:]
+    /// Least recently used order, oldest first. A long session sees every app on the
+    /// Mac, and an unbounded icon cache is memory that never comes back.
+    private static var imageOrder: [String] = []
+    private static let imageLimit = 32
 
     static func name(for bundleIdentifier: String) -> String {
         if let cached = names[bundleIdentifier] { return cached }
@@ -16,10 +20,29 @@ enum AppIcons {
     }
 
     static func image(for bundleIdentifier: String) -> NSImage {
-        if let cached = images[bundleIdentifier] { return cached }
+        if let cached = images[bundleIdentifier] {
+            touch(bundleIdentifier)
+            return cached
+        }
         let resolved = resolveImage(bundleIdentifier)
-        images[bundleIdentifier] = resolved
+        remember(resolved, for: bundleIdentifier)
         return resolved
+    }
+
+    private static func remember(_ image: NSImage, for bundleIdentifier: String) {
+        if images[bundleIdentifier] == nil { imageOrder.append(bundleIdentifier) }
+        images[bundleIdentifier] = image
+        touch(bundleIdentifier)
+        while imageOrder.count > imageLimit, let oldest = imageOrder.first {
+            imageOrder.removeFirst()
+            if oldest != bundleIdentifier { images.removeValue(forKey: oldest) }
+        }
+    }
+
+    private static func touch(_ bundleIdentifier: String) {
+        guard let index = imageOrder.firstIndex(of: bundleIdentifier) else { return }
+        imageOrder.remove(at: index)
+        imageOrder.append(bundleIdentifier)
     }
 
     static func bundle(forApplicationAt url: URL) -> Bundle? {

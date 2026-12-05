@@ -11,6 +11,9 @@ enum ImperatorIslandMain {
 
     @MainActor
     static func main() {
+        if CommandLine.arguments.contains("--probe-pill-height") {
+            PillMeasure.run()
+        }
         let app = NSApplication.shared
         let delegate = AppDelegate()
         Self.delegate = delegate

@@ -39,17 +39,50 @@ public enum IslandLayout {
         min(collapsedMaxWidth, max(expandedMinWidth, collapsedWidth + 16))
     }
 
-    /// How tall the preview block may grow before it scrolls instead. Short text is
-    /// drawn plain, so nothing is reserved for a scroll view that is not needed.
-    public static let detailCapHeight: CGFloat = 180
+    // MARK: - Queue list
 
-    public static func detailTextHeight(_ text: String, width: CGFloat) -> CGFloat {
-        guard width > 0, !text.isEmpty else { return 0 }
-        let bounds = (text as NSString).boundingRect(
-            with: NSSize(width: width, height: .greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: [.font: NSFont.systemFont(ofSize: bodyFontSize)]
-        )
-        return ceil(bounds.height)
+    /// One row of the queue list. Fixed, so every row is exactly as tall as its
+    /// neighbour and the list height can be known before it is laid out.
+    public static let queueRowHeight: CGFloat = 40
+    /// Air between two notification capsules in the list.
+    public static let rowSpacing: CGFloat = 6
+    /// The band at the bottom of the list where rows fade out instead of being cut.
+    public static let listFadeHeight: CGFloat = 32
+    /// The band at the top, where a row sliding out is softened toward the menu bar.
+    /// Short on purpose: the first row starts right at the top, so a full band would dim
+    /// it whenever the list sits at its top.
+    public static let listTopFadeHeight: CGFloat = 12
+    /// The Clear all button's own height plus the air under it, measured from the bottom
+    /// of the list. Rows must be fully faded before this band starts, or they are read
+    /// through the button.
+    public static let clearAllBand: CGFloat = 31
+    /// Room under the last row in the scroll content: the fade plus the button's band, so
+    /// the last row can come fully clear of both at the end of the scroll.
+    public static let listBottomInset: CGFloat = clearAllBand + listFadeHeight
+    /// Everything the list draws besides its rows: padding, the gap and the Clear all
+    /// button. Only used to size the window before the list has ever been measured.
+    public static let listChromeHeight: CGFloat = 64
+
+    /// The list is as tall as its rows, up to half the screen it sits on.
+    public static func listHeight(rowCount: Int, maxHeight: CGFloat) -> CGFloat {
+        let content = CGFloat(max(rowCount, 1)) * queueRowHeight
+        return min(max(0, maxHeight), content)
     }
+
+    /// How tall a row is when its notification is opened in the list: one line of title,
+    /// then the body wrapped to at most four lines. The number is measured, not guessed,
+    /// so the window and the row can never disagree about how much room the text needs.
+    public static func detailRowHeight(title: String, body: String, width: CGFloat) -> CGFloat {
+        let bodyFont = NSFont.systemFont(ofSize: bodyFontSize)
+        let lineHeight = ceil(bodyFont.ascender - bodyFont.descender + bodyFont.leading)
+        let maxBody = lineHeight * 4
+        let rect = (body as NSString).boundingRect(
+            with: NSSize(width: max(0, width), height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: bodyFont]
+        )
+        let bodyHeight = min(maxBody, ceil(rect.height))
+        return max(queueRowHeight, ceil(15 + 2 + bodyHeight + 12))
+    }
+
 }

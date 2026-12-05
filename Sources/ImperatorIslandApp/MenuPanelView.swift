@@ -28,8 +28,9 @@ struct MenuPanelView: View {
                 .font(.headline)
             Spacer(minLength: 0)
             HoverButton(action: { app.clearAll() }) {
-                Text("Clear").font(.caption)
+                Text("Clear all").font(.caption)
             }
+            .help(ClearAllCopy.warning)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)

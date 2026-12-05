@@ -60,6 +60,10 @@ public struct NotificationDatabase: Sendable {
         return .missing
     }
 
+    /// The tables that hold delivered notifications and their state. Everything else in
+    /// the store is configuration and must survive a clear.
+    static let notificationTables = ["record", "delivered", "displayed", "requests"]
+
     public let databaseURL: URL
 
     public init(databaseURL: URL) {
@@ -77,6 +81,79 @@ public struct NotificationDatabase: Sendable {
             }
             guard sqlite3_step(statement) == SQLITE_ROW else { return 0 }
             return sqlite3_column_int64(statement, 0)
+        }
+    }
+
+    /// Deletes every row in the store. Only safe while the notification daemon is
+    /// stopped; see `NotificationCenterClearer` for the sequence. The write happens here,
+    /// in this process, because Full Disk Access belongs to the app and not to a helper
+    /// binary it launches.
+    public func deleteAllRecords() throws {
+        var handle: OpaquePointer?
+        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX
+        guard sqlite3_open_v2(databaseURL.path, &handle, flags, nil) == SQLITE_OK, let store = handle else {
+            let message = handle.map { String(cString: sqlite3_errmsg($0)) } ?? "could not open the store"
+            if let handle { sqlite3_close(handle) }
+            throw AccessError.unreadable(message)
+        }
+        defer { sqlite3_close(store) }
+        sqlite3_busy_timeout(store, 2000)
+        // Only the notification rows. `app` holds the app registrations and their
+        // per app settings, `categories` the notification categories, `dbinfo` the store
+        // metadata; emptying those resets per app settings and leaves usernoted unable
+        // to read its own store. `record` is what the island reads, the rest are its
+        // bookkeeping companions.
+        for table in Self.notificationTables {
+            guard sqlite3_exec(store, "DELETE FROM \"\(table)\";", nil, nil, nil) == SQLITE_OK else {
+                throw AccessError.unreadable(String(cString: sqlite3_errmsg(store)))
+            }
+        }
+        // The delete lives in the write ahead log until it is checkpointed. Leaving it
+        // there, or deleting the log underneath the daemon, made usernoted fail to open
+        // its own store and stop persisting anything. Fold it in and leave the files
+        // where SQLite expects them.
+        sqlite3_exec(store, "PRAGMA wal_checkpoint(TRUNCATE);", nil, nil, nil)
+    }
+
+    private func tableNames(in store: OpaquePointer) throws -> [String] {
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        let sql = "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+        guard sqlite3_prepare_v2(store, sql, -1, &statement, nil) == SQLITE_OK else {
+            throw AccessError.unreadable(String(cString: sqlite3_errmsg(store)))
+        }
+        var names: [String] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            if let name = sqlite3_column_text(statement, 0) { names.append(String(cString: name)) }
+        }
+        return names
+    }
+
+    /// Table names with their row counts. Read only, for seeing what a clear would
+    /// touch before it touches it.
+    public func schemaSummary() throws -> [(table: String, rows: Int)] {
+        try withStore { store in
+            try tableNames(in: store).map { table in
+                var statement: OpaquePointer?
+                defer { sqlite3_finalize(statement) }
+                guard sqlite3_prepare_v2(store, "SELECT COUNT(*) FROM \"\(table)\"", -1, &statement, nil) == SQLITE_OK,
+                      sqlite3_step(statement) == SQLITE_ROW else { return (table, -1) }
+                return (table, Int(sqlite3_column_int64(statement, 0)))
+            }
+        }
+    }
+
+    /// How many rows the store holds right now. Clear all reads this back instead of
+    /// assuming the deletion worked, so the button can say the truth.
+    public func recordCount() throws -> Int {
+        try withStore { store in
+            var statement: OpaquePointer?
+            defer { sqlite3_finalize(statement) }
+            guard sqlite3_prepare_v2(store, "SELECT COUNT(*) FROM record", -1, &statement, nil) == SQLITE_OK else {
+                throw AccessError.unreadable(String(cString: sqlite3_errmsg(store)))
+            }
+            guard sqlite3_step(statement) == SQLITE_ROW else { return 0 }
+            return Int(sqlite3_column_int64(statement, 0))
         }
     }
 
@@ -211,6 +288,37 @@ public struct NotificationDatabase: Sendable {
                 presentedRecords: presented,
                 unparsedShapes: shapes
             )
+        }
+    }
+
+    /// Which of the given rows are no longer in the store. Clearing a notification in
+    /// Notification Center deletes its row, and the island has to let go of entries it
+    /// is still holding. One query per read, chunked so a long queue cannot build a
+    /// statement with hundreds of parameters.
+    public func missingRecordIDs(from ids: [Int64]) throws -> Set<Int64> {
+        guard !ids.isEmpty else { return [] }
+        return try withStore { store in
+            var present = Set<Int64>()
+            let chunkSize = 400
+            var start = 0
+            while start < ids.count {
+                let slice = Array(ids[start..<min(start + chunkSize, ids.count)])
+                let placeholders = Array(repeating: "?", count: slice.count).joined(separator: ",")
+                var statement: OpaquePointer?
+                defer { sqlite3_finalize(statement) }
+                let sql = "SELECT rec_id FROM record WHERE rec_id IN (\(placeholders))"
+                guard sqlite3_prepare_v2(store, sql, -1, &statement, nil) == SQLITE_OK else {
+                    throw AccessError.unreadable(String(cString: sqlite3_errmsg(store)))
+                }
+                for (offset, id) in slice.enumerated() {
+                    sqlite3_bind_int64(statement, Int32(offset + 1), id)
+                }
+                while sqlite3_step(statement) == SQLITE_ROW {
+                    present.insert(sqlite3_column_int64(statement, 0))
+                }
+                start += chunkSize
+            }
+            return Set(ids).subtracting(present)
         }
     }
 
