@@ -182,6 +182,8 @@ struct QueueList: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
 
+            // Nothing to clear, nothing to press: an empty list carries no button.
+            if !model.rows.isEmpty {
             VStack {
                 Spacer(minLength: 0)
                 ClearAllButton(state: model.clearState) {
@@ -199,6 +201,7 @@ struct QueueList: View {
                 }
                 .frame(maxWidth: 160)
                 .padding(.bottom, 6)
+            }
             }
         }
         .frame(height: model.listHeight)

@@ -9,7 +9,7 @@ Started from the Claudius Island codebase, kept for its island geometry and menu
 1. macOS writes each delivered notification to a store on disk.
 2. The app reads that store half a second at a time and picks up whatever is new.
 3. The island expands from nothing into a black pill with the sending app's icon on the left and as much of the title and summary as fits beside it, capped at 300 points, with an ellipsis where the text runs out.
-4. It collapses on its own after 1 to 5 seconds, set in Settings.
+4. It collapses on its own after 1 to 5 seconds, set in Settings. The expand and the collapse each take 0.30 s, and the hold starts once the pill has finished expanding.
 5. A click on the pill opens the app that sent the notification.
 6. A swipe down opens a preview with the full text and an Open app button. A swipe up dismisses.
 
@@ -26,9 +26,28 @@ Resting the pointer on the pill pauses the countdown, so there is time to click 
 | Escape | Dismiss |
 | Click in preview | Nothing. The buttons are the actions there |
 
+## The menu bar icon
+
+| Gesture | Result |
+|---|---|
+| Click | The menu, half a second later |
+| Double click | The notification list |
+| Swipe down | The notification list |
+| Right click | The menu, at once |
+
+The half second before the menu is deliberate: the app has to know the first click is not the start of a double click. The window is the app's own 0.5 s, not the system's double click setting, which can be nearly two seconds.
+
+The gesture is read by hand, from a transparent view over the status button. Two mouse downs within half a second are a double click; `clickCount` reports 1 for both clicks on macOS 27 and cannot be used. A swipe is a drag of at least 12 points downwards, more vertical than horizontal, and it works from the icon and from anywhere else in the menu bar: a global monitor catches a press in the bar, then follows the drag.
+
+## The notification list
+
+The list shows what is queued and what the island has already shown. It keeps the last 20 shown entries, newest first, so the gesture has something to open after a pill has collapsed. Opening an entry opens its app and drops the entry; Clear all drops everything.
+
+The list opens even when it has nothing to show, with the line `No notifications` and no Clear all button. Closing it does not replay the old entries as pills.
+
 ## Clear all
 
-The button at the bottom of the queue clears the whole notification centre, not just the rows the island is holding. It cannot be undone. It floats over the list's bottom band, and rows fade out before they reach it.
+The button at the bottom of the queue clears the whole notification centre, not just the rows the island is holding. It cannot be undone. It floats over the list's bottom band, and rows fade out before they reach it. The button is only drawn when the list has rows.
 
 - The queue empties and the reader's cursor resets, so the next notification that arrives is shown instead of skipped.
 - The app's own delivered notifications are removed.
@@ -149,9 +168,9 @@ The app is a menu bar item with a capsule glyph and no Dock icon (`LSUIElement`)
 swift test
 ```
 
-29 tests:
+78 tests in 13 suites:
 
-- store reader against a fixture database with the real schema: cursor semantics, Cocoa epoch dates, the `presented` count, missing file versus unreadable, bundle identifier join
+- store reader against a fixture database with the real schema: cursor semantics, Cocoa epoch dates, the `presented` count, rows delivered after a time whatever their id, missing file versus unreadable, bundle identifier join
 - plist decode: the `req` shape macOS writes, a wrapped shape, long key spellings, empty strings, garbage input, the nesting cap
 - swipe direction with and without natural scrolling, threshold, multi-event accumulation
 - pill width clamping and the macOS text limits
@@ -162,7 +181,8 @@ The live store is not read in tests: it needs Full Disk Access, which a test pro
 ## Known limits
 
 - Notifications are read, not intercepted. See above for latency and for why turning an app's notifications off silences the island too.
-- Nothing is archived. The island shows what arrives while it is running, and on launch it resumes from the last row it read, at most five rows back. A notification that lands while the app is closed or being rebuilt is shown when it opens again.
+- The history lives in memory. The list keeps the last 20 shown entries until the app quits, and on launch it resumes from the last row it read, at most twenty rows back. A notification that lands while the app is closed or being rebuilt is shown when it opens again.
+- A record id is reused once the newest row has been removed. The reader therefore also asks the store for rows delivered after the last one it showed, not only for rows above the cursor.
 - Apps that put no text in a notification show only their name.
 - A Focus mode silences the banner, not the record. macOS still writes the row and marks it not presented. The island shows it anyway, so Do Not Disturb does not hide notifications from the island. The same flag is set on banners that were drawn, which is why it is not used as a filter.
 - The store format is undocumented. The parser accepts the known shapes and drops a record it cannot read rather than stalling the stream.

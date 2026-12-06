@@ -393,7 +393,8 @@ final class IslandController {
         // dismissed. It never opens the app: that is the island's own click.
         outsideMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             Task { @MainActor in
-                guard let self, self.model.item != nil else { return }
+                // The history list has no item of its own, so the open list counts too.
+                guard let self, self.model.item != nil || self.model.phase == .expanded else { return }
                 if self.panel.frame.contains(NSEvent.mouseLocation) { return }
                 self.logger.info("dismiss: click outside the island")
                 self.dismissIsland()
@@ -404,7 +405,7 @@ final class IslandController {
         // so a click in the settings window or on a transparent part of the panel needs
         // this one. Both are installed once, at init, and never per opening.
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] event in
-            guard let self, self.model.item != nil else { return event }
+            guard let self, self.model.item != nil || self.model.phase == .expanded else { return event }
             if event.window === self.panel { return event }
             self.logger.info("dismiss: click in another of our windows")
             self.dismissIsland()

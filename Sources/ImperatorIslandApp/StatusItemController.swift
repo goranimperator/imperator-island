@@ -72,6 +72,9 @@ final class StatusItemController {
         overlay.onSawDrag = { [weak self] in
             self?.logger.info("status drag started")
         }
+        overlay.onSawMouseEvent = { [weak self] kind in
+            self?.logger.info("status event \(kind, privacy: .public)")
+        }
         button.addSubview(overlay)
         installMenuBarSwipe()
         logger.info("status item frame \(String(describing: button.bounds), privacy: .public), overlay \(String(describing: overlay.frame), privacy: .public)")
@@ -166,9 +169,11 @@ final class StatusItemController {
     }
 
     private func menuBarPressed() {
-        guard isInMenuBar(NSEvent.mouseLocation) else { return }
+        let point = NSEvent.mouseLocation
+        guard isInMenuBar(point) else { return }
+        logger.info("menu bar press at \(Int(point.x), privacy: .public),\(Int(point.y), privacy: .public)")
         endMenuBarDrag()
-        menuBarDragStart = NSEvent.mouseLocation
+        menuBarDragStart = point
         menuBarDragging = false
         let moved = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDragged]) { [weak self] _ in
             Task { @MainActor in self?.menuBarMoved() }
@@ -189,10 +194,13 @@ final class StatusItemController {
 
     private func menuBarEnded() {
         defer { endMenuBarDrag() }
-        guard menuBarDragging, let start = menuBarDragStart else { return }
+        // The drag itself is not required to have been seen: the travel between press
+        // and release is enough, and some menu bar presses swallow the dragged events.
+        guard let start = menuBarDragStart else { return }
         let point = NSEvent.mouseLocation
         let dx = abs(point.x - start.x)
         let dy = start.y - point.y
+        logger.info("menu bar drag ended, dx \(Int(dx), privacy: .public) dy \(Int(dy), privacy: .public)")
         guard dy >= 12, dx < dy else { return }
         let shown = app.showNotificationList()
         logger.info("menu bar swipe, list shown \(shown, privacy: .public)")
@@ -298,6 +306,7 @@ private final class StatusItemClickOverlay: NSView {
     var onSwipeDown: (() -> Void)?
     var onSawMouseDown: ((TimeInterval) -> Void)?
     var onSawDrag: (() -> Void)?
+    var onSawMouseEvent: ((String) -> Void)?
 
     private var clickTimer: Timer?
     private var lastClickTime: TimeInterval?
@@ -338,12 +347,38 @@ private final class StatusItemClickOverlay: NSView {
         // The button starts its own mouse tracking after a click, and that loop consumes
         // the drag before any monitor or `mouseDragged` sees it. Track the drag here, in
         // our own loop, until the button comes back up.
+        let start = dragStart
         trackDrag()
+        // Belt and braces: if the loop got no events at all, the pointer may still have
+        // moved. Judge it on where the button came up.
+        finishDragIfPending(from: start)
+    }
+
+    private func finishDragIfPending(from start: NSPoint?) {
+        guard dragStart != nil else { return }
+        if let start, !isDragging, dragStart != nil {
+            let point = NSEvent.mouseLocation
+            if abs(point.x - start.x) > Self.dragSlop || abs(point.y - start.y) > Self.dragSlop {
+                isDragging = true
+                stopTimer()
+                onSawDrag?()
+            }
+        }
+        dragEnded()
     }
 
     private func trackDrag() {
-        guard let window else { return }
-        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+        // `NSWindow.nextEvent(matching:)` answers at once when nothing is queued, so the
+        // first version of this loop exited before the drag had happened. This one waits
+        // in the event tracking mode until the button comes back up.
+        let mask: NSEvent.EventTypeMask = [.leftMouseDragged, .leftMouseUp]
+        while let next = NSApp.nextEvent(
+            matching: mask,
+            until: .distantFuture,
+            inMode: .eventTracking,
+            dequeue: true
+        ) {
+            onSawMouseEvent?(next.type == .leftMouseUp ? "up" : "dragged")
             if next.type == .leftMouseUp {
                 dragEnded()
                 return
