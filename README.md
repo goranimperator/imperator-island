@@ -11,7 +11,7 @@ Started from the Claudius Island codebase, kept for its island geometry and menu
 3. The island expands from nothing into a black pill with the sending app's icon on the left and as much of the title and summary as fits beside it, capped at 300 points, with an ellipsis where the text runs out.
 4. It collapses on its own after 1 to 5 seconds, set in Settings. The expand and the collapse each take 0.30 s, and the hold starts once the pill has finished expanding.
 5. A click on the pill opens the app that sent the notification.
-6. A swipe down opens a preview with the full text and an Open app button. A swipe up dismisses.
+6. A swipe down on the pill is meant to open a preview with the full text and an Open app button, and a swipe up to dismiss. Both are wired and unit tested in the direction math, but no real gesture has confirmed them yet.
 
 Notifications that arrive while one is showing queue up and each gets the full display time.
 
@@ -20,11 +20,13 @@ Resting the pointer on the pill pauses the countdown, so there is time to click 
 | Gesture | Result |
 |---|---|
 | Click the pill | Opens the sending app, island closes |
-| Swipe down | Preview: full text, time, Open app, Dismiss |
-| Swipe up | Dismiss |
+| Swipe down | Preview: full text, time, Open app, Dismiss. Wired, not yet confirmed with a real gesture |
+| Swipe up | Dismiss. Wired, not yet confirmed with a real gesture |
 | Click elsewhere | Dismiss |
 | Escape | Dismiss |
 | Click in preview | Nothing. The buttons are the actions there |
+
+The two swipes are read by the panel's own `scrollWheel`, not by the menu bar path, so they are a separate mechanism from the gesture that is broken there. No log line in the last day shows a real one, so treat them as intended behavior until they have been tried.
 
 ## The menu bar icon
 
@@ -32,12 +34,14 @@ Resting the pointer on the pill pauses the countdown, so there is time to click 
 |---|---|
 | Click | The menu, half a second later |
 | Double click | The notification list |
-| Swipe down | The notification list |
 | Right click | The menu, at once |
+| Swipe down | Nothing yet. The drag never reaches the app, see below and NOTES.md |
 
 The half second before the menu is deliberate: the app has to know the first click is not the start of a double click. The window is the app's own 0.5 s, not the system's double click setting, which can be nearly two seconds.
 
-The gesture is read by hand, from a transparent view over the status button. Two mouse downs within half a second are a double click; `clickCount` reports 1 for both clicks on macOS 27 and cannot be used. A swipe is a drag of at least 12 points downwards, more vertical than horizontal, and it works from the icon and from anywhere else in the menu bar: a global monitor catches a press in the bar, then follows the drag.
+Clicks are read by hand, from a transparent view over the status button. Two mouse downs within half a second are a double click; `clickCount` reports 1 for both clicks on macOS 27 and cannot be used.
+
+Swipe down is meant to open the list as well, from the icon and from anywhere in the menu bar, and it does not work. The code is there (a hand written drag loop on the icon, and a global monitor over the menu bar band), but no drag is delivered to the app, in either place. Double click is the way in for now. NOTES.md records what was tried and the next step.
 
 ## The notification list
 

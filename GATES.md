@@ -36,6 +36,7 @@ Acceptance ledger. A gate is met only when its CHECK exits zero AND its EXPECT m
 
 - CHECK: `swift test --filter IslandSwipeTests 2>&1 | tail -3`
 - EXPECT: `Suite "Island swipe" passed`
+- NOTE: this is the direction math only, not the gesture. Swiping down on the menu bar icon does not open the list in any build so far, and no gate covers it. See NOTES.md.
 
 ## G9 The bundle carries a stable signing requirement
 
