@@ -286,8 +286,11 @@ final class IslandController {
     }
 
     private var targetHeight: CGFloat {
-        guard let item = model.item else { return IslandMetrics.collapsedHeight }
         let expanded = model.phase == .expanded
+        guard let item = model.item else {
+            guard expanded else { return IslandMetrics.collapsedHeight }
+            return measuredContentHeight(fallback: IslandLayout.listChromeHeight + IslandLayout.emptyListHeight)
+        }
         let key = MeasurementKey(
             itemId: item.id,
             expanded: expanded,
@@ -429,7 +432,9 @@ final class IslandController {
     }
 
     func reactToModel() {
-        guard model.item != nil, model.phase != .hidden else {
+        // An expanded list with no rows is still something to show: the menu bar
+        // gesture opens it whether or not a notification is waiting.
+        guard model.item != nil || model.phase == .expanded, model.phase != .hidden else {
             cancelCollapse()
             beginClose()
             return
@@ -518,7 +523,7 @@ final class IslandController {
     }
 
     /// Snaps the window to the state it ended in, without animation, once the content
-    /// has had its 0.40 s.
+    /// has had its 0.30 s.
     private func scheduleSnap(width: CGFloat, height: CGFloat) {
         snapTask?.cancel()
         snapTask = Task { [weak self] in
@@ -542,8 +547,10 @@ final class IslandController {
         guard model.phase == .collapsed else { return }
         // A new pill gets a fresh hover budget, and only here.
         hoverBudget = hoverPauseLimit
-        let seconds = TimeInterval(min(5, max(1, displaySeconds())))
-        startCountdown(seconds, reason: "display time \(Int(seconds)) s")
+        // The entry takes 0.30 s. Counting from the moment the pill appears would shave
+        // that off the hold, so the clock starts once it has finished expanding.
+        let hold = TimeInterval(min(5, max(1, displaySeconds())))
+        startCountdown(hold + IslandMotion.pillInDuration, reason: "display time \(Int(hold)) s")
     }
 
     private func startCountdown(_ seconds: TimeInterval, reason: String) {
@@ -644,7 +651,8 @@ final class IslandController {
         content.animateScale(to: 0, duration: IslandMotion.duration)
         model.presentScale = 0
         closeTask?.cancel()
-        let settle = IslandMotion.duration + 0.06
+        // The panel leaves exactly when the shrink ends, so the whole exit is 0.30 s.
+        let settle = IslandMotion.duration
         closeTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(settle))
             guard let self, !Task.isCancelled else { return }

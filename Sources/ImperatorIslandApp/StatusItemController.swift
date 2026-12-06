@@ -2,6 +2,7 @@ import AppKit
 import IslandCore
 import Observation
 import SwiftUI
+import os
 
 @MainActor
 final class StatusItemController {
@@ -11,7 +12,17 @@ final class StatusItemController {
     private let hosting: NSHostingView<MenuPanelView>
     private var globalMonitor: Any?
     private var localMonitor: Any?
+    /// Menu bar wide swipe: a mouse down anywhere in the bar, followed by a downward
+    /// drag of its own. Global monitors see clicks on other apps' menu bar items, which
+    /// is the whole bar except our own icon.
+    private var menuBarMonitor: Any?
+    private var menuBarDragMonitors: [Any] = []
+    private var menuBarDragStart: NSPoint?
+    private var menuBarDragging = false
     private var needsLayout = true
+    /// Gesture trouble is invisible otherwise: whether the overlay saw the mouse at all
+    /// is the first question, and the answer is in the log.
+    private let logger = Logger(subsystem: "com.goran.ImperatorIsland", category: "status")
 
     init(app: AppDelegate) {
         self.app = app
@@ -32,10 +43,38 @@ final class StatusItemController {
         guard let button = statusItem.button else { return }
         button.image = MenuBarIcon.make(size: 18)
         button.imagePosition = .imageOnly
-        button.target = self
-        button.action = #selector(statusItemClicked)
-        button.sendAction(on: [.leftMouseUp])
-        button.toolTip = "Imperator Island"
+        button.toolTip = "Imperator Island. Double click for notifications."
+        // The button's own action cannot tell a double click from two single ones: on
+        // macOS 27 both clicks arrive with `clickCount` 1. A transparent view over the
+        // button reads the mouse downs itself and compares their timestamps instead.
+        let overlay = StatusItemClickOverlay(frame: button.bounds)
+        overlay.autoresizingMask = [.width, .height]
+        overlay.onTogglePanel = { [weak self] in self?.toggle() }
+        overlay.onClosePanel = { [weak self] in self?.close() }
+        overlay.onDoubleClick = { [weak self] in
+            guard let self else { return }
+            // The list first. If the queue is empty there is nothing to show, so the
+            // menu comes back instead of leaving an empty click.
+            let shown = self.app.showNotificationList()
+            self.logger.info("status double click, list shown \(shown, privacy: .public)")
+            if !shown { self.open() }
+        }
+        // A swipe down from the icon is the second way to the list, the one a hand
+        // already knows from the pill.
+        overlay.onSwipeDown = { [weak self] in
+            guard let self else { return }
+            let shown = self.app.showNotificationList()
+            self.logger.info("status swipe down, list shown \(shown, privacy: .public)")
+        }
+        overlay.onSawMouseDown = { [weak self] count in
+            self?.logger.info("status mouse down \(count, privacy: .public)")
+        }
+        overlay.onSawDrag = { [weak self] in
+            self?.logger.info("status drag started")
+        }
+        button.addSubview(overlay)
+        installMenuBarSwipe()
+        logger.info("status item frame \(String(describing: button.bounds), privacy: .public), overlay \(String(describing: overlay.frame), privacy: .public)")
         updateBadge(app.queuedCount)
     }
 
@@ -44,6 +83,12 @@ final class StatusItemController {
     /// arrival is what the island itself shows, so the icon stays plain for it.
     private func updateBadge(_ count: Int) {
         guard let button = statusItem.button else { return }
+        // The overlay is laid out before the item has a width. Without this, an item
+        // that reported zero bounds at configure time would keep a zero sized overlay
+        // that never receives a click.
+        if let overlay = button.subviews.first {
+            overlay.frame = button.bounds
+        }
         button.alphaValue = 1
         button.imagePosition = .imageOnly
         button.image = MenuBarIcon.make(size: 18, badge: count > 0)
@@ -90,10 +135,9 @@ final class StatusItemController {
         }
     }
 
-    @objc private func statusItemClicked() {
-        toggle()
-    }
-
+    /// One click opens the menu. Two open the notification list, which is the only way
+    /// back to it once the pill has collapsed on its own. The first click of the pair
+    /// has already opened the menu, so the second closes it first.
     func toggle() {
         if panel.isVisible {
             close()
@@ -112,6 +156,67 @@ final class StatusItemController {
     func close() {
         removeMonitors()
         panel.orderOut(nil)
+    }
+
+    private func installMenuBarSwipe() {
+        guard menuBarMonitor == nil else { return }
+        menuBarMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] _ in
+            Task { @MainActor in self?.menuBarPressed() }
+        }
+    }
+
+    private func menuBarPressed() {
+        guard isInMenuBar(NSEvent.mouseLocation) else { return }
+        endMenuBarDrag()
+        menuBarDragStart = NSEvent.mouseLocation
+        menuBarDragging = false
+        let moved = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDragged]) { [weak self] _ in
+            Task { @MainActor in self?.menuBarMoved() }
+        }
+        let ended = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseUp]) { [weak self] _ in
+            Task { @MainActor in self?.menuBarEnded() }
+        }
+        menuBarDragMonitors = [moved, ended].compactMap { $0 }
+    }
+
+    private func menuBarMoved() {
+        guard let start = menuBarDragStart, !menuBarDragging else { return }
+        let point = NSEvent.mouseLocation
+        guard abs(point.x - start.x) > 4 || abs(point.y - start.y) > 4 else { return }
+        menuBarDragging = true
+        logger.info("menu bar drag started")
+    }
+
+    private func menuBarEnded() {
+        defer { endMenuBarDrag() }
+        guard menuBarDragging, let start = menuBarDragStart else { return }
+        let point = NSEvent.mouseLocation
+        let dx = abs(point.x - start.x)
+        let dy = start.y - point.y
+        guard dy >= 12, dx < dy else { return }
+        let shown = app.showNotificationList()
+        logger.info("menu bar swipe, list shown \(shown, privacy: .public)")
+    }
+
+    private func endMenuBarDrag() {
+        for monitor in menuBarDragMonitors { NSEvent.removeMonitor(monitor) }
+        menuBarDragMonitors.removeAll()
+        menuBarDragStart = nil
+        menuBarDragging = false
+    }
+
+    /// The bar is the strip between the top of the screen and the top of the usable area.
+    /// Zero when the bar is hidden, and then there is nothing to swipe in.
+    private func isInMenuBar(_ point: NSPoint) -> Bool {
+        for screen in NSScreen.screens {
+            let band = screen.frame.maxY - screen.visibleFrame.maxY
+            guard band > 0 else { continue }
+            if point.x >= screen.frame.minX, point.x <= screen.frame.maxX,
+               point.y >= screen.frame.maxY - band, point.y <= screen.frame.maxY {
+                return true
+            }
+        }
+        return false
     }
 
     /// Every state change lands here. Laying a hidden panel out on each of them is
@@ -177,5 +282,164 @@ final class StatusItemController {
             return
         }
         close()
+    }
+}
+
+/// Single click, double click and swipe down on the status item, read by hand.
+///
+/// `statusItem.menu` would hand the click to AppKit and swallow the second one of a
+/// double click, and the button's own action reports `clickCount` 1 for both clicks of
+/// a double click on macOS 27. So this view covers the button and compares the
+/// timestamps of two mouse downs against the app's own half second.
+private final class StatusItemClickOverlay: NSView {
+    var onTogglePanel: (() -> Void)?
+    var onClosePanel: (() -> Void)?
+    var onDoubleClick: (() -> Void)?
+    var onSwipeDown: (() -> Void)?
+    var onSawMouseDown: ((TimeInterval) -> Void)?
+    var onSawDrag: (() -> Void)?
+
+    private var clickTimer: Timer?
+    private var lastClickTime: TimeInterval?
+    private var dragStart: NSPoint?
+    private var isDragging = false
+    /// The button swallows drags once it is pressed, so the movement is followed by a
+    /// global monitor instead of by `mouseDragged`, which the status item never sends.
+    private var dragMonitors: [Any] = []
+
+    /// The app's own window. `NSEvent.doubleClickInterval` is a user setting that can
+    /// be nearly two seconds, and a single click has to wait it out before the panel
+    /// opens.
+    private static let doubleClickWindow: TimeInterval = 0.5
+    /// Movement below this is hand jitter on a click, not a drag.
+    private static let dragSlop: CGFloat = 4
+    private static let swipeDistance: CGFloat = 12
+
+    override func mouseDown(with event: NSEvent) {
+        onSawMouseDown?(event.timestamp)
+        // Screen coordinates, the space the global drag monitor reports.
+        dragStart = NSEvent.mouseLocation
+        isDragging = false
+        startDragTracking()
+        // A double click is two mouse downs close together. Never `event.clickCount`:
+        // a status item reports 1 for both clicks on macOS 27.
+        if let last = lastClickTime, event.timestamp - last <= Self.doubleClickWindow {
+            lastClickTime = nil
+            stopTimer()
+            stopDragTracking()
+            onClosePanel?()
+            onDoubleClick?()
+            return
+        }
+        lastClickTime = event.timestamp
+        // Cancel before scheduling: assigning over the property drops the old timer
+        // without stopping it, so two slow clicks would fire two timers.
+        restartTimer()
+        // The button starts its own mouse tracking after a click, and that loop consumes
+        // the drag before any monitor or `mouseDragged` sees it. Track the drag here, in
+        // our own loop, until the button comes back up.
+        trackDrag()
+    }
+
+    private func trackDrag() {
+        guard let window else { return }
+        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+            if next.type == .leftMouseUp {
+                dragEnded()
+                return
+            }
+            dragMoved()
+        }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        dragMoved()
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        dragEnded()
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        lastClickTime = nil
+        stopTimer()
+        onTogglePanel?()
+    }
+
+    private func startDragTracking() {
+        stopDragTracking()
+        // Two pairs, because a global monitor only sees events that go to another app.
+        // A drag that starts on our own status item belongs to us, and only the local
+        // monitor sees it.
+        let globalMoved = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDragged]) { [weak self] _ in
+            Task { @MainActor in self?.dragMoved() }
+        }
+        let globalEnded = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseUp]) { [weak self] _ in
+            Task { @MainActor in self?.dragEnded() }
+        }
+        let localMoved = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged]) { [weak self] event in
+            Task { @MainActor in self?.dragMoved() }
+            return event
+        }
+        let localEnded = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseUp]) { [weak self] event in
+            Task { @MainActor in self?.dragEnded() }
+            return event
+        }
+        dragMonitors = [globalMoved, globalEnded, localMoved, localEnded].compactMap { $0 }
+    }
+
+    private func stopDragTracking() {
+        for monitor in dragMonitors { NSEvent.removeMonitor(monitor) }
+        dragMonitors.removeAll()
+    }
+
+    private func dragMoved() {
+        guard let start = dragStart, !isDragging else { return }
+        let point = NSEvent.mouseLocation
+        guard abs(point.x - start.x) > Self.dragSlop || abs(point.y - start.y) > Self.dragSlop else {
+            return
+        }
+        // A swipe must never open the menu on its way past the half second mark.
+        isDragging = true
+        lastClickTime = nil
+        stopTimer()
+        onSawDrag?()
+    }
+
+    private func dragEnded() {
+        defer {
+            dragStart = nil
+            isDragging = false
+            stopDragTracking()
+        }
+        guard isDragging, let start = dragStart else { return }
+        let point = NSEvent.mouseLocation
+        let dx = abs(point.x - start.x)
+        let dy = start.y - point.y
+        if dy >= Self.swipeDistance, dx < dy {
+            onSwipeDown?()
+        }
+    }
+
+    private func restartTimer() {
+        stopTimer()
+        clickTimer = Timer.scheduledTimer(
+            timeInterval: Self.doubleClickWindow,
+            target: self,
+            selector: #selector(clickTimerFired),
+            userInfo: nil,
+            repeats: false
+        )
+    }
+
+    private func stopTimer() {
+        clickTimer?.invalidate()
+        clickTimer = nil
+    }
+
+    @objc private func clickTimerFired() {
+        clickTimer = nil
+        lastClickTime = nil
+        onTogglePanel?()
     }
 }

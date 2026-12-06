@@ -144,15 +144,15 @@ struct IslandContent: View {
 
     var body: some View {
         Group {
-            if let item = model.item {
-                if model.phase == .expanded {
-                    QueueList(model: model)
-                } else {
-                    // Clicks on the pill are handled in the hosting view, not by a
-                    // SwiftUI gesture: SwiftUI can coalesce the two clicks of a double
-                    // click into one tap, and then the list never opens.
-                    CollapsedPill(item: item)
-                }
+            if model.phase == .expanded {
+                // The list opens even when it has nothing to show, so the gesture always
+                // gets an answer.
+                QueueList(model: model)
+            } else if let item = model.item {
+                // Clicks on the pill are handled in the hosting view, not by a
+                // SwiftUI gesture: SwiftUI can coalesce the two clicks of a double
+                // click into one tap, and then the list never opens.
+                CollapsedPill(item: item)
             } else {
                 Color.clear.frame(height: 0)
             }
@@ -173,6 +173,14 @@ struct QueueList: View {
         // the island does not grow a footer's worth of height.
         ZStack(alignment: .top) {
             rows
+
+            if model.rows.isEmpty {
+                Text("No notifications")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color.white.opacity(0.65))
+                    .padding(.top, 14)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            }
 
             VStack {
                 Spacer(minLength: 0)
@@ -242,7 +250,9 @@ struct QueueList: View {
                         )
                         .animation(
                             (reduceMotion ? IslandMotion.reduceMotion : IslandMotion.rowIn)
-                                .delay(Double(index) * IslandMotion.rowInStagger),
+                                // Capped so the last row never starts so late that the
+                                // list outlasts the 0.30 s morph.
+                                .delay(Double(min(index, 5)) * IslandMotion.rowInStagger),
                             value: model.rows.count
                         )
                     }
@@ -447,7 +457,7 @@ private struct CapsuleButton: View {
     private var background: Color {
         switch kind {
         case .primary: return Color.white
-        case .secondary: return Color.white.opacity(0.22)
+        case .secondary: return Color.white.opacity(0.34)
         }
     }
 

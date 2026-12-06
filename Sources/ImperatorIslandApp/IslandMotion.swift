@@ -4,17 +4,18 @@ import SwiftUI
 /// moves as one object. Tuned to Apple's expansion: quick out, soft settle,
 /// small overshoot, never bouncy.
 enum IslandMotion {
-    static let duration: Double = 0.36
+    /// The morph between pill and list, both directions, start to settle.
+    static let duration: Double = 0.30
     /// `bounce` is the modern spelling of 1 - dampingFraction, so 0.20 is the same
     /// 0.80 damping the island was tuned with.
     static let bounce: Double = 0.20
     static var animation: Animation { .spring(duration: duration, bounce: bounce) }
 
     // The table in Sanningens siffror, one value per movement.
-    static let pillIn = Animation.smooth(duration: 0.26)
+    static let pillIn = Animation.smooth(duration: 0.30)
     /// The same entry, as a plain duration for the layer transform that scales the whole
-    /// island, glass included.
-    static let pillInDuration: Double = 0.26
+    /// island, glass included. 0.30 s, the same as the morph and the exit.
+    static let pillInDuration: Double = 0.30
     static let widthChange = Animation.smooth(duration: 0.22)
     static let hover = Animation.interactiveSpring(response: 0.22, dampingFraction: 0.7)
     static let rowIn = Animation.spring(response: 0.20, dampingFraction: 0.90)

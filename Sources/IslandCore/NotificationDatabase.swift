@@ -191,6 +191,7 @@ public struct NotificationDatabase: Sendable {
             guard sqlite3_prepare_v2(store, sql, -1, &statement, nil) == SQLITE_OK else {
                 throw AccessError.unreadable(String(cString: sqlite3_errmsg(store)))
             }
+            guard let statement else { return Page(items: [], rawRecords: 0, silencedRecords: 0, newestRecordID: nil) }
             sqlite3_bind_int64(statement, 1, recordID)
             sqlite3_bind_int(statement, 2, Int32(limit))
 
@@ -200,36 +201,15 @@ public struct NotificationDatabase: Sendable {
             var newest: Int64?
             while sqlite3_step(statement) == SQLITE_ROW {
                 rawRecords += 1
-                let recordID = sqlite3_column_int64(statement, 0)
-                newest = recordID
+                let row = Self.notification(from: store, statement: statement)
+                newest = row.recordID
                 // macOS marks a row not presented when it hid the banner, which is
                 // what a Focus does. The row is still a real notification, and it is
                 // shown: a silent island under a Focus reads as a broken one, and the
                 // flag is also set on banners that were drawn, so it cannot be trusted
                 // as a filter. The count stays for the log only.
-                if sqlite3_column_int(statement, 4) != 1 { silenced += 1 }
-                let blobCount = sqlite3_column_bytes(statement, 1)
-                guard blobCount > 0, let blob = sqlite3_column_blob(statement, 1) else { continue }
-                let data = Data(bytes: blob, count: Int(blobCount))
-                guard let payload = NotificationPayload.parse(plist: data) else { continue }
-
-                // A NULL delivery time reads as zero, which is 2001. Showing the
-                // app's own clock beats showing a notification from 2001.
-                let delivered = sqlite3_column_double(statement, 2)
-                let deliveredAt = delivered > 0
-                    ? Date(timeIntervalSinceReferenceDate: delivered)
-                    : Date.now
-                let identifier = sqlite3_column_text(statement, 3).map { String(cString: $0) } ?? ""
-
-                let notification = IslandNotification(
-                    id: recordID,
-                    bundleIdentifier: identifier,
-                    title: payload.title ?? "",
-                    subtitle: payload.subtitle ?? "",
-                    body: String((payload.body ?? "").prefix(4000)),
-                    deliveredAt: deliveredAt
-                )
-                guard !notification.isEmpty else { continue }
+                if !row.presented { silenced += 1 }
+                guard let notification = row.notification else { continue }
                 results.append(notification)
             }
             return Page(
@@ -239,6 +219,70 @@ public struct NotificationDatabase: Sendable {
                 newestRecordID: newest
             )
         }
+    }
+
+    /// Rows delivered after `date`, whatever their record id. `rec_id` is reused when
+    /// the newest row is removed, so a row the reader has never seen can carry an id it
+    /// has already passed. The delivery time is the only part of the row that always
+    /// moves forward, so this is the check that catches a reused id.
+    public func notifications(deliveredAfter date: Date, limit: Int = 200) throws -> [IslandNotification] {
+        try withStore { store in
+            let hasPresented = Self.hasColumn(store, table: "record", column: "presented")
+            let sql = """
+                SELECT r.rec_id, r.data, r.delivered_date, a.identifier, \(hasPresented ? "r.presented" : "1")
+                FROM record r LEFT JOIN app a ON a.app_id = r.app_id
+                WHERE r.data IS NOT NULL AND r.delivered_date > ?
+                ORDER BY r.delivered_date ASC, r.rec_id ASC LIMIT ?
+                """
+            var statement: OpaquePointer?
+            defer { sqlite3_finalize(statement) }
+            guard sqlite3_prepare_v2(store, sql, -1, &statement, nil) == SQLITE_OK else {
+                throw AccessError.unreadable(String(cString: sqlite3_errmsg(store)))
+            }
+            guard let statement else { return [] }
+            sqlite3_bind_double(statement, 1, date.timeIntervalSinceReferenceDate)
+            sqlite3_bind_int(statement, 2, Int32(limit))
+            var results: [IslandNotification] = []
+            while sqlite3_step(statement) == SQLITE_ROW {
+                if let notification = Self.notification(from: store, statement: statement).notification {
+                    results.append(notification)
+                }
+            }
+            return results
+        }
+    }
+
+    /// One row decoded. Columns: rec_id, data, delivered_date, identifier, presented.
+    /// A NULL delivery time reads as zero, which is 2001; showing the app's own clock
+    /// beats showing a notification from 2001.
+    private static func notification(
+        from store: OpaquePointer,
+        statement: OpaquePointer
+    ) -> (notification: IslandNotification?, recordID: Int64, presented: Bool) {
+        let recordID = sqlite3_column_int64(statement, 0)
+        let presented = sqlite3_column_int(statement, 4) == 1
+        let blobCount = sqlite3_column_bytes(statement, 1)
+        guard blobCount > 0, let blob = sqlite3_column_blob(statement, 1) else {
+            return (nil, recordID, presented)
+        }
+        let data = Data(bytes: blob, count: Int(blobCount))
+        guard let payload = NotificationPayload.parse(plist: data) else {
+            return (nil, recordID, presented)
+        }
+        let delivered = sqlite3_column_double(statement, 2)
+        let deliveredAt = delivered > 0
+            ? Date(timeIntervalSinceReferenceDate: delivered)
+            : Date.now
+        let identifier = sqlite3_column_text(statement, 3).map { String(cString: $0) } ?? ""
+        let notification = IslandNotification(
+            id: recordID,
+            bundleIdentifier: identifier,
+            title: payload.title ?? "",
+            subtitle: payload.subtitle ?? "",
+            body: String((payload.body ?? "").prefix(4000)),
+            deliveredAt: deliveredAt
+        )
+        return (notification.isEmpty ? nil : notification, recordID, presented)
     }
 
     /// How well the newest records match the parser. Counts and key names only,

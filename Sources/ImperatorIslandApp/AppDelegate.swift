@@ -184,7 +184,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Drives the morph without a mouse and prints the window size every 20 ms, so the
-    /// union frame and the 0.40 s snap can be read from a terminal. Same path as a
+    /// union frame and the 0.30 s snap can be read from a terminal. Same path as a
     /// double click: `expand` and `collapse` are what the click calls.
     private func runMorphProbe() {
         // A real record id: a made up one is not in the store, and the reader drops
@@ -293,6 +293,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func checkAccessAgain() {
         watcher.checkNow()
+    }
+
+    /// The status item's double click. False when the queue is empty and there is no
+    /// list to show.
+    @discardableResult
+    func showNotificationList() -> Bool {
+        let shown = model?.showList() == true
+        logger.info("list requested: shown \(shown, privacy: .public), queued \(self.model?.queued.count ?? -1, privacy: .public)")
+        return shown
     }
 
     private func ingest(_ notification: IslandNotification) {

@@ -84,6 +84,10 @@ nonisolated final class NotificationWatcher: @unchecked Sendable {
     /// Set only by `resyncCursor`, consumed by the next open of the store.
     private var ignoreStoredCursor = false
     private var readCount = 0
+    /// The delivery time of the newest notification handed out in this run. A record id
+    /// can be reused after the table empties, so this, and not the id, is what says a
+    /// row is new.
+    private var lastPresentedAt = Date.now
     private var lastSignature: String?
     private var lastState: State?
     private var loggedShapeGap = false
@@ -324,7 +328,7 @@ nonisolated final class NotificationWatcher: @unchecked Sendable {
         do {
             let page = try store.fetchPage(after: cursor)
             lastSuccessAt = .now
-            let fresh = page.items
+            var fresh = page.items
             let tracked = recordIDs()
             if !tracked.isEmpty, let gone = try? store.missingRecordIDs(from: tracked), !gone.isEmpty {
                 let handler = onVanished
@@ -352,6 +356,19 @@ nonisolated final class NotificationWatcher: @unchecked Sendable {
                 // cannot decide what the island offers to show.
                 logger.notice("\(page.silencedRecords) rows were marked not presented by macOS, shown anyway")
             }
+            // Runs on every read, not only when the incremental query came back empty:
+            // a row above the cursor would move the cursor along and hide a reused row
+            // below it for good. A record id is reused when the newest row is removed,
+            // so the delivered time is the only column that always moves forward.
+            if let newer = try? store.notifications(deliveredAfter: lastPresentedAt), !newer.isEmpty {
+                let already = Set(fresh.map(\.id))
+                let reused = newer.filter { !already.contains($0.id) }
+                if !reused.isEmpty {
+                    logger.notice("store ids reused: \(reused.count) rows newer than the last shown row")
+                    fresh.append(contentsOf: reused)
+                    fresh.sort { $0.deliveredAt < $1.deliveredAt }
+                }
+            }
             if page.rawRecords > fresh.count, !loggedShapeGap {
                 // Key names only. This is what tells a parser that does not match
                 // this macOS release from a store that really holds nothing.
@@ -364,6 +381,7 @@ nonisolated final class NotificationWatcher: @unchecked Sendable {
             }
             for notification in fresh {
                 readCount += 1
+                lastPresentedAt = max(lastPresentedAt, notification.deliveredAt)
                 let handler = onNotification
                 Task { @MainActor in handler?(notification) }
             }

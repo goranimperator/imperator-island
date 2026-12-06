@@ -7,7 +7,7 @@ import Foundation
 public enum IslandGeometry {
     /// How long the content animation may take before the window is allowed to shrink
     /// back to it. The value in Sanningens siffror.
-    public static let snapDelay: TimeInterval = 0.40
+    public static let snapDelay: TimeInterval = 0.30
 
     /// The frame the panel needs while it changes shape: room for the wider and the
     /// taller of the two states. The content moves inside it, so the window itself never

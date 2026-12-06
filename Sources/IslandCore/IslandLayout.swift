@@ -62,6 +62,13 @@ public enum IslandLayout {
     /// Everything the list draws besides its rows: padding, the gap and the Clear all
     /// button. Only used to size the window before the list has ever been measured.
     public static let listChromeHeight: CGFloat = 64
+    /// One line of text when the list has nothing to show. The gesture still opens the
+    /// island, so it has to be tall enough to say so.
+    public static let emptyListHeight: CGFloat = 44
+    /// Everything the list draws under the rows: the short top fade, the bottom fade and
+    /// the band the Clear all button floats over. The list is sized as rows plus this,
+    /// or the first rows sit inside the fades and read as ghosts.
+    public static let listBandHeight: CGFloat = listTopFadeHeight + listFadeHeight + clearAllBand
 
     /// The list is as tall as its rows, up to half the screen it sits on.
     public static func listHeight(rowCount: Int, maxHeight: CGFloat) -> CGFloat {

@@ -22,9 +22,9 @@ struct IslandGeometryTests {
         #expect(union == CGSize(width: 300, height: 200))
     }
 
-    @Test("The snap delay is 0.40 s")
-    func snapDelayIsFourHundredMilliseconds() {
-        #expect(IslandGeometry.snapDelay == 0.40)
+    @Test("The snap delay is 0.30 s")
+    func snapDelayIsThreeHundredMilliseconds() {
+        #expect(IslandGeometry.snapDelay == 0.30)
     }
 
     @Test("The settled size follows the state that is showing")

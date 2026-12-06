@@ -62,6 +62,13 @@ final class IslandModel {
     var onQueueChange: (() -> Void)?
     var onOpen: ((Item) -> Void)?
     var onClearAll: (() -> Void)?
+    /// What the island has already shown, newest first, so the menu bar gesture can
+    /// open it after the pill has gone. Bounded: a day of notifications is not a list.
+    private var history: [Item] = []
+    private static let historyLimit = 20
+    /// True while the list shows that history instead of live rows. Closing it must not
+    /// replay old entries as pills.
+    private var isHistoryList = false
     /// Only one click may be waiting to open an app.
     private var pendingOpen: Task<Void, Never>?
     private var clickState = PillClickState()
@@ -86,10 +93,45 @@ final class IslandModel {
         onChange?()
     }
 
+    /// The menu bar's double click and swipe down. Opens the list whether the pill is on
+    /// screen, still waiting in the queue, or already gone: what the island has shown
+    /// is kept, newest first, so the gesture always has something to open. False only
+    /// when nothing has ever arrived, which leaves the menu to the caller.
+    @discardableResult
+    func showList() -> Bool {
+        if phase == .expanded { return true }
+        if item == nil, queued.isEmpty, !history.isEmpty {
+            // The list walks the history oldest first, the way the queue was read. The
+            // history itself stays: closing the list puts it back where it was, so the
+            // next double click has something to open.
+            queued = history.reversed()
+            isHistoryList = true
+        }
+        guard item != nil || !queued.isEmpty else {
+            // Nothing to list, and the list still opens. An empty island that says so
+            // is a better answer to the gesture than a menu that ignores it.
+            phase = .expanded
+            onChange?()
+            return true
+        }
+        if item == nil {
+            item = queued.removeFirst()
+            detailRowID = nil
+            onQueueChange?()
+        }
+        phase = .expanded
+        onChange?()
+        return true
+    }
+
     /// Back from the list to the pill, with the item still showing. The counterpart to
     /// `expand`, and the shrinking half of the morph.
     func collapse() {
         guard item != nil, phase == .expanded else { return }
+        if isHistoryList {
+            historyListClosed()
+            return
+        }
         phase = .collapsed
         detailRowID = nil
         onChange?()
@@ -120,7 +162,12 @@ final class IslandModel {
     var listHeight: CGFloat {
         let heights = rowHeights.reduce(0, +)
         let gaps = CGFloat(max(0, rowHeights.count - 1)) * IslandLayout.rowSpacing
-        return min(listMaxHeight, heights + gaps)
+        // Rows plus the fade and button band. Sizing the list to the rows alone put the
+        // first row inside the bottom fade, where it read as a ghost.
+        guard !rowHeights.isEmpty else {
+            return min(listMaxHeight, IslandLayout.emptyListHeight + IslandLayout.listBandHeight)
+        }
+        return min(listMaxHeight, heights + gaps + IslandLayout.listBandHeight)
     }
 
     /// A swipe down on an opened list. The row under the pointer opens or closes; a
@@ -175,12 +222,37 @@ final class IslandModel {
 
     /// Swipe up, a click elsewhere, or the auto collapse timer.
     func dismiss() {
-        guard item != nil else { return }
+        guard item != nil || phase == .expanded else { return }
         cancelPendingOpen()
+        if isHistoryList {
+            historyListClosed()
+            return
+        }
+        if let item { remember(item) }
         item = nil
         detailRowID = nil
         phase = .hidden
         onChange?()
+    }
+
+    /// The old entries were already seen. Closing their list drops them instead of
+    /// letting them come back one pill at a time.
+    private func historyListClosed() {
+        isHistoryList = false
+        queued.removeAll()
+        item = nil
+        detailRowID = nil
+        phase = .hidden
+        onQueueChange?()
+        onChange?()
+    }
+
+    private func remember(_ item: Item) {
+        history.removeAll { $0.id == item.id }
+        history.insert(item, at: 0)
+        if history.count > Self.historyLimit {
+            history.removeLast(history.count - Self.historyLimit)
+        }
     }
 
     /// A click on the pill, or the Open app button in the preview.
@@ -206,9 +278,13 @@ final class IslandModel {
         queued.removeAll {
             BundleMatch.matches(activated: bundleIdentifier, bundleIdentifier: $0.notification.bundleIdentifier)
         }
+        history.removeAll {
+            BundleMatch.matches(activated: bundleIdentifier, bundleIdentifier: $0.notification.bundleIdentifier)
+        }
         var removedCurrent = false
         if let item,
            BundleMatch.matches(activated: bundleIdentifier, bundleIdentifier: item.notification.bundleIdentifier) {
+            if !isHistoryList { remember(item) }
             self.item = nil
             phase = .hidden
             removedCurrent = true
@@ -226,8 +302,12 @@ final class IslandModel {
         guard !recordIDs.isEmpty else { return false }
         let before = queued.count
         queued = QueueTrim.removing(recordIDs: recordIDs, from: queued, id: \.id)
+        history.removeAll { recordIDs.contains($0.id) }
         var removedCurrent = false
         if let item, recordIDs.contains(item.id) {
+            // The row left the store, which is what a sender withdrawing it does. It
+            // was on screen, so it belongs in the history the menu bar gesture opens.
+            if !isHistoryList { remember(item) }
             self.item = nil
             phase = .hidden
             removedCurrent = true
@@ -246,6 +326,8 @@ final class IslandModel {
         clearState = .clearing
         cancelPendingOpen()
         queued.removeAll()
+        history.removeAll()
+        isHistoryList = false
         item = nil
         detailRowID = nil
         phase = .hidden

@@ -81,6 +81,22 @@ final class NotificationDatabaseTests {
         #expect(try database.maxRecordID() == 4)
     }
 
+    @Test("Rows delivered after a time come back whatever their id")
+    func rowsDeliveredAfterATimeComeBack() throws {
+        let since = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        #expect(try database.notifications(deliveredAfter: since).map(\.id) == [2, 3, 4])
+        #expect(try database.notifications(deliveredAfter: .now).isEmpty)
+    }
+
+    @Test("A row above the cursor does not hide a reused row below it")
+    func rowAboveCursorDoesNotHideReusedRow() throws {
+        // Row 4 is above the cursor and row 2 sits below it. The time scan finds both,
+        // so the incremental read returning a row cannot bury the other one.
+        #expect(try database.fetch(after: 3).map(\.id) == [4])
+        let since = Date(timeIntervalSinceReferenceDate: 800_000_005)
+        #expect(try database.notifications(deliveredAfter: since).map(\.id) == [2, 3, 4])
+    }
+
     @Test("A missing store is reported as missing")
     func missingStoreIsReportedAsMissing() {
         let gone = NotificationDatabase(databaseURL: directory.appendingPathComponent("nope"))
