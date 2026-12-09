@@ -326,13 +326,25 @@ nonisolated final class NotificationWatcher: @unchecked Sendable {
         lastSignature = signature
 
         do {
-            let page = try store.fetchPage(after: cursor)
-            lastSuccessAt = .now
-            var fresh = page.items
+            // One snapshot for all three questions. Each one used to copy the store
+            // on its own, so a single read copied it three times.
             let tracked = recordIDs()
-            if !tracked.isEmpty, let gone = try? store.missingRecordIDs(from: tracked), !gone.isEmpty {
+            let read = try store.read(after: cursor, deliveredAfter: lastPresentedAt, tracked: tracked)
+            let page = read.page
+            lastSuccessAt = .now
+            // The page came back, so this is a good read. The extras are logged and
+            // not retried here: the next read asks again, and the page already
+            // carried the notifications the island needs.
+            if read.newerFailed {
+                logger.error("store read: the delivery time query failed, the page is kept")
+            }
+            if read.vanishedFailed {
+                logger.error("store read: the vanished query failed, the page is kept")
+            }
+            var fresh = page.items
+            if !read.vanished.isEmpty {
                 let handler = onVanished
-                Task { @MainActor in handler(gone) }
+                Task { @MainActor in handler(read.vanished) }
             }
             logger.info("store read: cursor \(self.cursor) newest \(page.newestRecordID ?? -1), \(page.rawRecords) rows, \(fresh.count) usable, \(page.silencedRecords) not presented")
 
@@ -360,9 +372,9 @@ nonisolated final class NotificationWatcher: @unchecked Sendable {
             // a row above the cursor would move the cursor along and hide a reused row
             // below it for good. A record id is reused when the newest row is removed,
             // so the delivered time is the only column that always moves forward.
-            if let newer = try? store.notifications(deliveredAfter: lastPresentedAt), !newer.isEmpty {
+            if !read.newer.isEmpty {
                 let already = Set(fresh.map(\.id))
-                let reused = newer.filter { !already.contains($0.id) }
+                let reused = read.newer.filter { !already.contains($0.id) }
                 if !reused.isEmpty {
                     logger.notice("store ids reused: \(reused.count) rows newer than the last shown row")
                     fresh.append(contentsOf: reused)

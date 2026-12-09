@@ -97,6 +97,71 @@ final class NotificationDatabaseTests {
         #expect(try database.notifications(deliveredAfter: since).map(\.id) == [2, 3, 4])
     }
 
+    @Test("One read answers all three questions")
+    func combinedReadAnswersAllThree() throws {
+        let since = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        let read = try database.read(after: 1, deliveredAfter: since, tracked: [1, 2, 99])
+        #expect(read.page.items.map(\.id) == [2, 3, 4])
+        #expect(read.newer.map(\.id) == [2, 3, 4])
+        #expect(read.vanished == [99])
+        #expect(!read.newerFailed)
+        #expect(!read.vanishedFailed)
+    }
+
+    @Test("A failing delivery time query keeps the page")
+    func failingNewerQueryKeepsThePage() throws {
+        // The page is the read. A broken extra must not throw away a page that worked.
+        let read = try database.read(
+            after: 1,
+            deliveredAfter: .now,
+            tracked: [1, 99],
+            limit: 200,
+            newerQuery: { _, _, _ in throw NotificationDatabase.AccessError.unreadable("newer") },
+            missingQuery: NotificationDatabase.missing
+        )
+        #expect(read.page.items.map(\.id) == [2, 3, 4])
+        #expect(read.newer.isEmpty, "a failed extra adds nothing")
+        #expect(read.newerFailed)
+        #expect(read.vanished == [99], "the other extra still runs")
+        #expect(!read.vanishedFailed)
+    }
+
+    @Test("A failing vanished query keeps the page")
+    func failingVanishedQueryKeepsThePage() throws {
+        let since = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        let read = try database.read(
+            after: 1,
+            deliveredAfter: since,
+            tracked: [1, 99],
+            limit: 200,
+            newerQuery: NotificationDatabase.newer,
+            missingQuery: { _, _ in throw NotificationDatabase.AccessError.unreadable("vanished") }
+        )
+        #expect(read.page.items.map(\.id) == [2, 3, 4])
+        #expect(read.newer.map(\.id) == [2, 3, 4], "the other extra still runs")
+        #expect(!read.newerFailed)
+        #expect(read.vanished.isEmpty, "a failed extra drops nothing")
+        #expect(read.vanishedFailed)
+    }
+
+    @Test("The vanished query does not run with nothing tracked")
+    func vanishedQueryIsSkippedWhenNothingIsTracked() throws {
+        let read = try database.read(
+            after: 0,
+            deliveredAfter: .now,
+            tracked: [],
+            limit: 200,
+            newerQuery: NotificationDatabase.newer,
+            missingQuery: { _, _ in
+                Issue.record("the vanished query must not run with an empty queue")
+                return []
+            }
+        )
+        #expect(read.page.items.count == 4)
+        #expect(read.vanished.isEmpty)
+        #expect(!read.vanishedFailed)
+    }
+
     @Test("A missing store is reported as missing")
     func missingStoreIsReportedAsMissing() {
         let gone = NotificationDatabase(databaseURL: directory.appendingPathComponent("nope"))

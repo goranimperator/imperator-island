@@ -172,9 +172,9 @@ The app is a menu bar item with a capsule glyph and no Dock icon (`LSUIElement`)
 swift test
 ```
 
-78 tests in 13 suites:
+82 tests in 13 suites:
 
-- store reader against a fixture database with the real schema: cursor semantics, Cocoa epoch dates, the `presented` count, rows delivered after a time whatever their id, missing file versus unreadable, bundle identifier join
+- store reader against a fixture database with the real schema: cursor semantics, Cocoa epoch dates, the `presented` count, rows delivered after a time whatever their id, missing file versus unreadable, bundle identifier join, the combined read, and either of its two extra queries failing without losing the page
 - plist decode: the `req` shape macOS writes, a wrapped shape, long key spellings, empty strings, garbage input, the nesting cap
 - swipe direction with and without natural scrolling, threshold, multi-event accumulation
 - pill width clamping and the macOS text limits
@@ -187,6 +187,7 @@ The live store is not read in tests: it needs Full Disk Access, which a test pro
 - Notifications are read, not intercepted. See above for latency and for why turning an app's notifications off silences the island too.
 - The history lives in memory. The list keeps the last 20 shown entries until the app quits, and on launch it resumes from the last row it read, at most twenty rows back. A notification that lands while the app is closed or being rebuilt is shown when it opens again.
 - A record id is reused once the newest row has been removed. The reader therefore also asks the store for rows delivered after the last one it showed, not only for rows above the cursor.
+- One read asks the store three questions on one snapshot: rows above the cursor, rows delivered after the last shown one, and which held rows are gone. The first is the read. If one of the other two fails, the read still delivers its page and the log names the failed query.
 - Apps that put no text in a notification show only their name.
 - A Focus mode silences the banner, not the record. macOS still writes the row and marks it not presented. The island shows it anyway, so Do Not Disturb does not hide notifications from the island. The same flag is set on banners that were drawn, which is why it is not used as a filter.
 - The store format is undocumented. The parser accepts the known shapes and drops a record it cannot read rather than stalling the stream.

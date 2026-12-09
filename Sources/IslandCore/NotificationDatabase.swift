@@ -178,47 +178,53 @@ public struct NotificationDatabase: Sendable {
 
     public func fetchPage(after recordID: Int64, limit: Int = 200) throws -> Page {
         try withStore { store in
-            let hasPresented = Self.hasColumn(store, table: "record", column: "presented")
-            let sql = """
-                SELECT r.rec_id, r.data, r.delivered_date, a.identifier, \(hasPresented ? "r.presented" : "1")
-                FROM record r LEFT JOIN app a ON a.app_id = r.app_id
-                WHERE r.rec_id > ? AND r.data IS NOT NULL
-                ORDER BY r.rec_id ASC LIMIT ?
-                """
-
-            var statement: OpaquePointer?
-            defer { sqlite3_finalize(statement) }
-            guard sqlite3_prepare_v2(store, sql, -1, &statement, nil) == SQLITE_OK else {
-                throw AccessError.unreadable(String(cString: sqlite3_errmsg(store)))
-            }
-            guard let statement else { return Page(items: [], rawRecords: 0, silencedRecords: 0, newestRecordID: nil) }
-            sqlite3_bind_int64(statement, 1, recordID)
-            sqlite3_bind_int(statement, 2, Int32(limit))
-
-            var results: [IslandNotification] = []
-            var rawRecords = 0
-            var silenced = 0
-            var newest: Int64?
-            while sqlite3_step(statement) == SQLITE_ROW {
-                rawRecords += 1
-                let row = Self.notification(from: store, statement: statement)
-                newest = row.recordID
-                // macOS marks a row not presented when it hid the banner, which is
-                // what a Focus does. The row is still a real notification, and it is
-                // shown: a silent island under a Focus reads as a broken one, and the
-                // flag is also set on banners that were drawn, so it cannot be trusted
-                // as a filter. The count stays for the log only.
-                if !row.presented { silenced += 1 }
-                guard let notification = row.notification else { continue }
-                results.append(notification)
-            }
-            return Page(
-                items: results,
-                rawRecords: rawRecords,
-                silencedRecords: silenced,
-                newestRecordID: newest
-            )
+            try Self.page(after: recordID, limit: limit, store: store)
         }
+    }
+
+    /// The page query on an open snapshot. Split out so one read can ask the store
+    /// several questions without copying it once per question.
+    private static func page(after recordID: Int64, limit: Int, store: OpaquePointer) throws -> Page {
+        let hasPresented = hasColumn(store, table: "record", column: "presented")
+        let sql = """
+            SELECT r.rec_id, r.data, r.delivered_date, a.identifier, \(hasPresented ? "r.presented" : "1")
+            FROM record r LEFT JOIN app a ON a.app_id = r.app_id
+            WHERE r.rec_id > ? AND r.data IS NOT NULL
+            ORDER BY r.rec_id ASC LIMIT ?
+            """
+
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_prepare_v2(store, sql, -1, &statement, nil) == SQLITE_OK else {
+            throw AccessError.unreadable(String(cString: sqlite3_errmsg(store)))
+        }
+        guard let statement else { return Page(items: [], rawRecords: 0, silencedRecords: 0, newestRecordID: nil) }
+        sqlite3_bind_int64(statement, 1, recordID)
+        sqlite3_bind_int(statement, 2, Int32(limit))
+
+        var results: [IslandNotification] = []
+        var rawRecords = 0
+        var silenced = 0
+        var newest: Int64?
+        while sqlite3_step(statement) == SQLITE_ROW {
+            rawRecords += 1
+            let row = notification(from: store, statement: statement)
+            newest = row.recordID
+            // macOS marks a row not presented when it hid the banner, which is
+            // what a Focus does. The row is still a real notification, and it is
+            // shown: a silent island under a Focus reads as a broken one, and the
+            // flag is also set on banners that were drawn, so it cannot be trusted
+            // as a filter. The count stays for the log only.
+            if !row.presented { silenced += 1 }
+            guard let notification = row.notification else { continue }
+            results.append(notification)
+        }
+        return Page(
+            items: results,
+            rawRecords: rawRecords,
+            silencedRecords: silenced,
+            newestRecordID: newest
+        )
     }
 
     /// Rows delivered after `date`, whatever their record id. `rec_id` is reused when
@@ -227,28 +233,108 @@ public struct NotificationDatabase: Sendable {
     /// moves forward, so this is the check that catches a reused id.
     public func notifications(deliveredAfter date: Date, limit: Int = 200) throws -> [IslandNotification] {
         try withStore { store in
-            let hasPresented = Self.hasColumn(store, table: "record", column: "presented")
-            let sql = """
-                SELECT r.rec_id, r.data, r.delivered_date, a.identifier, \(hasPresented ? "r.presented" : "1")
-                FROM record r LEFT JOIN app a ON a.app_id = r.app_id
-                WHERE r.data IS NOT NULL AND r.delivered_date > ?
-                ORDER BY r.delivered_date ASC, r.rec_id ASC LIMIT ?
-                """
-            var statement: OpaquePointer?
-            defer { sqlite3_finalize(statement) }
-            guard sqlite3_prepare_v2(store, sql, -1, &statement, nil) == SQLITE_OK else {
-                throw AccessError.unreadable(String(cString: sqlite3_errmsg(store)))
+            try Self.newer(deliveredAfter: date, limit: limit, store: store)
+        }
+    }
+
+    static func newer(deliveredAfter date: Date, limit: Int, store: OpaquePointer) throws -> [IslandNotification] {
+        let hasPresented = hasColumn(store, table: "record", column: "presented")
+        let sql = """
+            SELECT r.rec_id, r.data, r.delivered_date, a.identifier, \(hasPresented ? "r.presented" : "1")
+            FROM record r LEFT JOIN app a ON a.app_id = r.app_id
+            WHERE r.data IS NOT NULL AND r.delivered_date > ?
+            ORDER BY r.delivered_date ASC, r.rec_id ASC LIMIT ?
+            """
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_prepare_v2(store, sql, -1, &statement, nil) == SQLITE_OK else {
+            throw AccessError.unreadable(String(cString: sqlite3_errmsg(store)))
+        }
+        guard let statement else { return [] }
+        sqlite3_bind_double(statement, 1, date.timeIntervalSinceReferenceDate)
+        sqlite3_bind_int(statement, 2, Int32(limit))
+        var results: [IslandNotification] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            if let notification = notification(from: store, statement: statement).notification {
+                results.append(notification)
             }
-            guard let statement else { return [] }
-            sqlite3_bind_double(statement, 1, date.timeIntervalSinceReferenceDate)
-            sqlite3_bind_int(statement, 2, Int32(limit))
-            var results: [IslandNotification] = []
-            while sqlite3_step(statement) == SQLITE_ROW {
-                if let notification = Self.notification(from: store, statement: statement).notification {
-                    results.append(notification)
+        }
+        return results
+    }
+
+    /// One snapshot for a whole read: the page above the cursor, the rows delivered
+    /// after the last shown one, and which tracked rows are gone. The watcher asks all
+    /// three on every read, and each question used to copy the store on its own.
+    ///
+    /// The page is the read. The other two are extras: a reused id is rare and a
+    /// vanished row only removes an entry. So a failure in either extra leaves the
+    /// page intact and says so in its flag, instead of throwing away a read that
+    /// worked. An empty `newer` or `vanished` is the safe answer: nothing is added
+    /// and nothing is dropped.
+    public struct Read: Sendable {
+        public let page: Page
+        public let newer: [IslandNotification]
+        public let vanished: Set<Int64>
+        /// The delivery time query failed. The page is still good.
+        public let newerFailed: Bool
+        /// The vanished query failed. The page is still good.
+        public let vanishedFailed: Bool
+    }
+
+    public func read(
+        after recordID: Int64,
+        deliveredAfter date: Date,
+        tracked: [Int64],
+        limit: Int = 200
+    ) throws -> Read {
+        try read(
+            after: recordID,
+            deliveredAfter: date,
+            tracked: tracked,
+            limit: limit,
+            newerQuery: Self.newer,
+            missingQuery: Self.missing
+        )
+    }
+
+    /// The combined read with its two extras passed in, so a test can make one of
+    /// them fail and see the page survive. Only the page can throw.
+    func read(
+        after recordID: Int64,
+        deliveredAfter date: Date,
+        tracked: [Int64],
+        limit: Int,
+        newerQuery: (Date, Int, OpaquePointer) throws -> [IslandNotification],
+        missingQuery: ([Int64], OpaquePointer) throws -> Set<Int64>
+    ) throws -> Read {
+        try withStore { store in
+            let page = try Self.page(after: recordID, limit: limit, store: store)
+
+            var newer: [IslandNotification] = []
+            var newerFailed = false
+            do {
+                newer = try newerQuery(date, limit, store)
+            } catch {
+                newerFailed = true
+            }
+
+            var vanished: Set<Int64> = []
+            var vanishedFailed = false
+            if !tracked.isEmpty {
+                do {
+                    vanished = try missingQuery(tracked, store)
+                } catch {
+                    vanishedFailed = true
                 }
             }
-            return results
+
+            return Read(
+                page: page,
+                newer: newer,
+                vanished: vanished,
+                newerFailed: newerFailed,
+                vanishedFailed: vanishedFailed
+            )
         }
     }
 
@@ -342,28 +428,32 @@ public struct NotificationDatabase: Sendable {
     public func missingRecordIDs(from ids: [Int64]) throws -> Set<Int64> {
         guard !ids.isEmpty else { return [] }
         return try withStore { store in
-            var present = Set<Int64>()
-            let chunkSize = 400
-            var start = 0
-            while start < ids.count {
-                let slice = Array(ids[start..<min(start + chunkSize, ids.count)])
-                let placeholders = Array(repeating: "?", count: slice.count).joined(separator: ",")
-                var statement: OpaquePointer?
-                defer { sqlite3_finalize(statement) }
-                let sql = "SELECT rec_id FROM record WHERE rec_id IN (\(placeholders))"
-                guard sqlite3_prepare_v2(store, sql, -1, &statement, nil) == SQLITE_OK else {
-                    throw AccessError.unreadable(String(cString: sqlite3_errmsg(store)))
-                }
-                for (offset, id) in slice.enumerated() {
-                    sqlite3_bind_int64(statement, Int32(offset + 1), id)
-                }
-                while sqlite3_step(statement) == SQLITE_ROW {
-                    present.insert(sqlite3_column_int64(statement, 0))
-                }
-                start += chunkSize
-            }
-            return Set(ids).subtracting(present)
+            try Self.missing(ids, store: store)
         }
+    }
+
+    static func missing(_ ids: [Int64], store: OpaquePointer) throws -> Set<Int64> {
+        var present = Set<Int64>()
+        let chunkSize = 400
+        var start = 0
+        while start < ids.count {
+            let slice = Array(ids[start..<min(start + chunkSize, ids.count)])
+            let placeholders = Array(repeating: "?", count: slice.count).joined(separator: ",")
+            var statement: OpaquePointer?
+            defer { sqlite3_finalize(statement) }
+            let sql = "SELECT rec_id FROM record WHERE rec_id IN (\(placeholders))"
+            guard sqlite3_prepare_v2(store, sql, -1, &statement, nil) == SQLITE_OK else {
+                throw AccessError.unreadable(String(cString: sqlite3_errmsg(store)))
+            }
+            for (offset, id) in slice.enumerated() {
+                sqlite3_bind_int64(statement, Int32(offset + 1), id)
+            }
+            while sqlite3_step(statement) == SQLITE_ROW {
+                present.insert(sqlite3_column_int64(statement, 0))
+            }
+            start += chunkSize
+        }
+        return Set(ids).subtracting(present)
     }
 
     // MARK: - Store access
