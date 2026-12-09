@@ -251,11 +251,10 @@ struct QueueList: View {
                                 removal: AnyTransition.offset(y: -12).combined(with: .opacity)
                             )
                         )
+                        // No stagger: every row starts and ends inside the same
+                        // 0.30 s, so the list never outlasts the morph.
                         .animation(
-                            (reduceMotion ? IslandMotion.reduceMotion : IslandMotion.rowIn)
-                                // Capped so the last row never starts so late that the
-                                // list outlasts the 0.30 s morph.
-                                .delay(Double(min(index, 5)) * IslandMotion.rowInStagger),
+                            reduceMotion ? IslandMotion.reduceMotion : IslandMotion.rowIn,
                             value: model.rows.count
                         )
                     }

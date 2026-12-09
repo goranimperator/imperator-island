@@ -160,14 +160,17 @@ final class IslandModel {
     }
 
     var listHeight: CGFloat {
-        let heights = rowHeights.reduce(0, +)
-        let gaps = CGFloat(max(0, rowHeights.count - 1)) * IslandLayout.rowSpacing
-        // Rows plus the fade and button band. Sizing the list to the rows alone put the
-        // first row inside the bottom fade, where it read as a ghost.
-        guard !rowHeights.isEmpty else {
+        // One read of `rowHeights`: it builds the row array and measures the open row,
+        // and this property is read from layout.
+        let heights = rowHeights
+        guard !heights.isEmpty else {
             return min(listMaxHeight, IslandLayout.emptyListHeight + IslandLayout.listBandHeight)
         }
-        return min(listMaxHeight, heights + gaps + IslandLayout.listBandHeight)
+        let total = heights.reduce(0, +)
+        let gaps = CGFloat(max(0, heights.count - 1)) * IslandLayout.rowSpacing
+        // Rows plus the fade and button band. Sizing the list to the rows alone put the
+        // first row inside the bottom fade, where it read as a ghost.
+        return min(listMaxHeight, total + gaps + IslandLayout.listBandHeight)
     }
 
     /// A swipe down on an opened list. The row under the pointer opens or closes; a

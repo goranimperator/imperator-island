@@ -161,7 +161,12 @@ final class IslandContentView: NSView {
         animation.fromValue = from
         animation.toValue = scale
         animation.duration = duration
-        animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        animation.timingFunction = CAMediaTimingFunction(
+            controlPoints: Float(IslandMotion.controlPoint1.x),
+            Float(IslandMotion.controlPoint1.y),
+            Float(IslandMotion.controlPoint2.x),
+            Float(IslandMotion.controlPoint2.y)
+        )
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer.transform = CATransform3DMakeScale(scale, scale, 1)
@@ -424,6 +429,8 @@ final class IslandController {
         // next pill started with time already missing, or no longer dismissed at all.
         cancelCollapse()
         model.isPointerInside = false
+        hoverScale = 1
+        entryEndsAt = nil
         panel.ignoresMouseEvents = false
         panel.orderOut(nil)
     }
@@ -479,6 +486,8 @@ final class IslandController {
             panel.hasShadow = model.phase != .expanded
             panel.invalidateShadow()
             content.setScale(0)
+            hoverScale = 1
+            entryEndsAt = Date.now.addingTimeInterval(IslandMotion.pillInDuration)
             panel.orderFrontRegardless()
             startPointerTracking()
             startAssertions()
@@ -687,9 +696,15 @@ final class IslandController {
         assertionLink = nil
     }
 
+    /// Read once: this tick runs on every frame, and scanning the argument list there
+    /// was work for nothing.
+    private static let probeMorph = ProcessInfo.processInfo.arguments.contains("--probe-morph")
+
     @objc private func assertionTick() {
         guard panel.isVisible else { return }
-        if ProcessInfo.processInfo.arguments.contains("--probe-morph") {
+        // `presentedScale` asks Core Animation for a copy of the presentation layer, so
+        // it is only read when the probe is on. The clip check below needs no scale.
+        if Self.probeMorph {
             let scale = content.presentedScale
             if abs(scale - lastLoggedScale) > 0.15 {
                 lastLoggedScale = scale
@@ -783,11 +798,25 @@ final class IslandController {
             margin: 0
         )
         let shouldIgnore = !inside
-        model.isPointerInside = inside
+        // The tick runs 60 times a second. Assigning the same value would still
+        // invalidate every view that reads it, so the write happens only on a change.
+        if model.isPointerInside != inside {
+            model.isPointerInside = inside
+        }
         // Hover lifts the whole island a fraction, through the same layer transform, so
         // the glass cannot separate from its content.
-        if model.phase == .collapsed, model.presentScale == 1, !closing {
-            content.animateScale(to: inside ? 1.015 : 1, duration: 0.22)
+        // Only when the target changes, and never during the entry. This ran on every
+        // tick before, and each call replaced the running animation on the same key
+        // path: the entry was cut short and the island crept to full size for half a
+        // second instead of 0.30 s. The entry gate is a date, not a layer query, so the
+        // tick does not ask Core Animation for the presentation layer every frame.
+        let entryDone = entryEndsAt.map { Date.now >= $0 } ?? true
+        if model.phase == .collapsed, model.presentScale == 1, !closing, entryDone {
+            let target: CGFloat = inside ? 1.015 : 1
+            if abs(target - hoverScale) > 0.0005 {
+                hoverScale = target
+                content.animateScale(to: target, duration: 0.22)
+            }
         }
         // Both calls are idempotent, so they run on every tick and cover the case where
         // the island appears under a pointer that was already in place.
@@ -840,6 +869,12 @@ final class IslandController {
     }
 
     private var lastLoggedScale: CGFloat = 1
+    /// The scale the hover is currently aiming at, so a tick that changes nothing does
+    /// not restart the animation.
+    private var hoverScale: CGFloat = 1
+    /// When the entry scale is over. Hover waits for it, and a date is cheaper to read
+    /// on every tick than the layer's presentation value.
+    private var entryEndsAt: Date?
 
     private var listIsScrollable: Bool {
         guard model.phase == .expanded else { return false }
