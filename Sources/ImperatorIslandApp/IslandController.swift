@@ -142,36 +142,62 @@ final class IslandContentView: NSView {
         layer.position = CGPoint(x: bounds.midX, y: bounds.maxY)
     }
 
-    /// The scale the island is drawn at, one value for glass, text and buttons.
-    func setScale(_ scale: CGFloat) {
+    /// Draws the island at one scale and one opacity, with no animation. Used for the
+    /// frame an entry starts from, and to put the layer back to neutral after an exit.
+    fileprivate func setPresented(scale: CGFloat, opacity: Float) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         hosting.layer?.transform = CATransform3DMakeScale(scale, scale, 1)
+        hosting.layer?.opacity = opacity
         CATransaction.commit()
     }
 
-    /// Same scale, animated. `start` is only given by an entry, which has to begin at
-    /// zero even when a layout has already reset the layer to full size. Otherwise the
-    /// animation starts where the eye already sees it, so a close mid entry continues
-    /// from the presented scale.
-    func animateScale(to scale: CGFloat, from start: CGFloat? = nil, duration: TimeInterval) {
+    /// The one animation of the whole island: scale, plus a fade when one is given. The
+    /// entry passes both ends of the fade, the exit only its end, and hover passes none.
+    /// `start` is only given by an entry, which has to begin at the entry scale even
+    /// when a layout has already reset the layer to full size. Otherwise the animation
+    /// starts where the eye already sees it, so a close that lands mid entry continues
+    /// from the presented scale. The vertical lift is not here: it is a window move,
+    /// because the panel clips anything drawn above its own top edge.
+    fileprivate func animateScale(
+        to scale: CGFloat,
+        from start: CGFloat? = nil,
+        duration: TimeInterval,
+        fade: (from: Float?, to: Float)? = nil
+    ) {
         guard let layer = hosting.layer else { return }
         let from = start ?? (layer.presentation()?.value(forKeyPath: "transform.scale") as? CGFloat) ?? 1
         let animation = CABasicAnimation(keyPath: "transform.scale")
         animation.fromValue = from
         animation.toValue = scale
         animation.duration = duration
-        animation.timingFunction = CAMediaTimingFunction(
+        animation.timingFunction = Self.timingFunction
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.transform = CATransform3DMakeScale(scale, scale, 1)
+        layer.add(animation, forKey: "islandScale")
+        if let fade {
+            // An entry that is cut short by a close must fade from what the eye can
+            // see, so a missing start is read from the presentation layer.
+            let fadeAnimation = CABasicAnimation(keyPath: "opacity")
+            fadeAnimation.fromValue = fade.from ?? layer.presentation()?.opacity ?? layer.opacity
+            fadeAnimation.toValue = fade.to
+            fadeAnimation.duration = duration
+            fadeAnimation.timingFunction = Self.timingFunction
+            layer.opacity = fade.to
+            layer.add(fadeAnimation, forKey: "islandFade")
+        }
+        CATransaction.commit()
+    }
+
+    /// One curve for the glass and the window, in both SwiftUI and Core Animation.
+    fileprivate static var timingFunction: CAMediaTimingFunction {
+        CAMediaTimingFunction(
             controlPoints: Float(IslandMotion.controlPoint1.x),
             Float(IslandMotion.controlPoint1.y),
             Float(IslandMotion.controlPoint2.x),
             Float(IslandMotion.controlPoint2.y)
         )
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layer.transform = CATransform3DMakeScale(scale, scale, 1)
-        layer.add(animation, forKey: "islandScale")
-        CATransaction.commit()
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -433,6 +459,10 @@ final class IslandController {
         entryEndsAt = nil
         panel.ignoresMouseEvents = false
         panel.orderOut(nil)
+        // The layer must not keep the exit state while the panel is down: a later show
+        // that forgot to set its own start frame would then draw an invisible island.
+        // This runs after the panel is off screen, so the reset is never drawn.
+        content.setPresented(scale: 1, opacity: 1)
     }
 
     private var activeMonitorCount: Int {
@@ -451,6 +481,14 @@ final class IslandController {
         // Without this the pending close finished anyway and swapped in the next pill,
         // so an expand made a moment too late looked like it was ignored.
         if model.phase == .expanded {
+            // A close that is cut short here had already faded the island towards
+            // nothing and set its model scale to 0. The list is still on screen, so the
+            // glass goes back to full size and full opacity. Without this the window
+            // stayed open and empty until the next click outside.
+            if closing {
+                content.setPresented(scale: 1, opacity: 1)
+                model.presentScale = 1
+            }
             closeTask?.cancel()
             closeTask = nil
             closing = false
@@ -485,13 +523,28 @@ final class IslandController {
             place(width: desiredWidth, height: desiredHeight)
             panel.hasShadow = model.phase != .expanded
             panel.invalidateShadow()
-            content.setScale(0)
+            // The entry starts at the width in `IslandMotion.entryStartWidth`, never at
+            // zero: a dot that grows read as a drop in, not as a pill coming up. The fade
+            // hides the first frames, when the glass is still narrow.
+            let entryStart = restingScale(width: desiredWidth)
+            content.setPresented(scale: entryStart, opacity: 0)
+            // The lift is a window move, not a layer move. The panel is exactly the size
+            // of the content, so a layer lifted 10 pt had its top cut off by the window
+            // edge and the movement could not be seen.
+            let restY = panel.frame.origin.y
+            panel.setFrameOrigin(NSPoint(x: panel.frame.origin.x, y: restY + IslandMotion.entryLift))
             hoverScale = 1
             entryEndsAt = Date.now.addingTimeInterval(IslandMotion.pillInDuration)
             panel.orderFrontRegardless()
             startPointerTracking()
             startAssertions()
-            content.animateScale(to: 1, from: 0, duration: IslandMotion.pillInDuration)
+            content.animateScale(
+                to: 1,
+                from: entryStart,
+                duration: IslandMotion.pillInDuration,
+                fade: (from: 0, to: 1)
+            )
+            slidePanel(toY: restY, duration: IslandMotion.pillInDuration)
             model.presentScale = 1
             logger.info("island shown, monitors \(self.activeMonitorCount)")
             return
@@ -510,6 +563,14 @@ final class IslandController {
         // dragged in from one edge.
         model.contentWidth = desiredWidth
         scheduleSnap(width: desiredWidth, height: desiredHeight)
+    }
+
+    /// The scale that draws the island `IslandMotion.entryStartWidth` points wide, used
+    /// at both ends of a presentation. A pill narrower than that starts full size, so it
+    /// never begins or ends wider than it is.
+    private func restingScale(width: CGFloat) -> CGFloat {
+        guard width > 1 else { return 1 }
+        return min(1, IslandMotion.entryStartWidth / width)
     }
 
     /// The window during a morph: wide enough for the wider state and tall enough for
@@ -658,7 +719,18 @@ final class IslandController {
         cancelCollapse()
         snapTask?.cancel()
         snapTask = nil
-        content.animateScale(to: 0, duration: IslandMotion.duration)
+        // The exit is the reverse of the entry: the island shrinks to the same readable
+        // width, lifts the same 10 pt and fades out there. Shrinking to zero read as the
+        // pill being sucked into the menu bar. An open list leaves the same way, from
+        // its own width.
+        content.animateScale(
+            to: restingScale(width: model.contentWidth),
+            duration: IslandMotion.duration,
+            fade: (from: nil, to: 0)
+        )
+        if let restY = restOriginY(height: panel.frame.height) {
+            slidePanel(toY: restY + IslandMotion.entryLift, duration: IslandMotion.duration)
+        }
         model.presentScale = 0
         closeTask?.cancel()
         // The panel leaves exactly when the shrink ends, so the whole exit is 0.30 s.
@@ -702,13 +774,16 @@ final class IslandController {
 
     @objc private func assertionTick() {
         guard panel.isVisible else { return }
+        advancePanelSlide()
         // `presentedScale` asks Core Animation for a copy of the presentation layer, so
         // it is only read when the probe is on. The clip check below needs no scale.
         if Self.probeMorph {
             let scale = content.presentedScale
-            if abs(scale - lastLoggedScale) > 0.15 {
+            let originY = panel.frame.origin.y
+            if abs(scale - lastLoggedScale) > 0.15 || abs(originY - lastLoggedOriginY) > 0.5 {
                 lastLoggedScale = scale
-                print(String(format: "probe scale %.2f", scale))
+                lastLoggedOriginY = originY
+                print(String(format: "probe scale %.2f y %.1f", scale, originY))
             }
         }
         let content = CGSize(width: model.contentWidth, height: contentHeight)
@@ -815,7 +890,7 @@ final class IslandController {
             let target: CGFloat = inside ? 1.015 : 1
             if abs(target - hoverScale) > 0.0005 {
                 hoverScale = target
-                content.animateScale(to: target, duration: 0.22)
+                content.animateScale(to: target, duration: IslandMotion.duration)
             }
         }
         // Both calls are idempotent, so they run on every tick and cover the case where
@@ -836,12 +911,13 @@ final class IslandController {
     /// may clamp the requested size, so the width is re-centred afterwards.
     private func place(width: CGFloat, height: CGFloat) {
         guard let screen = currentScreen else { return }
+        // A morph sets the frame outright, so a lift still in flight must not fight it.
+        panelSlide = nil
         let bounds = screen.frame
-        let topInset = max(screen.safeAreaInsets.top, NSStatusBar.system.thickness)
         let size = NSSize(width: max(0, width), height: max(0, height))
         let rect = NSRect(
             x: bounds.midX - size.width / 2,
-            y: bounds.maxY - topInset - IslandMetrics.topMargin - size.height,
+            y: restOriginY(height: size.height) ?? bounds.maxY,
             width: size.width,
             height: size.height
         )
@@ -857,6 +933,48 @@ final class IslandController {
         panel.contentView?.layoutSubtreeIfNeeded()
     }
 
+    /// Where the top of the window sits at rest: under the menu bar, `topMargin` below
+    /// it. The entry starts `entryLift` above this line.
+    private func restOriginY(height: CGFloat) -> CGFloat? {
+        guard let screen = currentScreen else { return nil }
+        let topInset = max(screen.safeAreaInsets.top, NSStatusBar.system.thickness)
+        return screen.frame.maxY - topInset - IslandMetrics.topMargin - height
+    }
+
+    /// A window move in progress. This is how the island lifts and drops: a layer
+    /// transform cannot do it, because the panel is exactly the content's size and clips
+    /// what is drawn above its top edge. `NSAnimationContext` was tried first and moved
+    /// nothing, so the frame is stepped from the display link on the island's own curve.
+    private struct PanelSlide {
+        let fromY: CGFloat
+        let toY: CGFloat
+        let start: Date
+        let duration: TimeInterval
+    }
+
+    private func slidePanel(toY y: CGFloat, duration: TimeInterval) {
+        logger.info("slide \(Int(self.panel.frame.origin.y), privacy: .public) to \(Int(y), privacy: .public)")
+        panelSlide = PanelSlide(fromY: panel.frame.origin.y, toY: y, start: .now, duration: duration)
+    }
+
+    /// One step of the lift, on the same clock and curve as the layer animation.
+    private func advancePanelSlide() {
+        guard let slide = panelSlide else { return }
+        let elapsed = Date.now.timeIntervalSince(slide.start)
+        guard elapsed < slide.duration else {
+            panelSlide = nil
+            movePanel(toY: slide.toY)
+            return
+        }
+        let progress = IslandMotion.progress(at: elapsed, duration: slide.duration)
+        movePanel(toY: slide.fromY + (slide.toY - slide.fromY) * progress)
+    }
+
+    private func movePanel(toY y: CGFloat) {
+        guard abs(panel.frame.origin.y - y) > 0.01 else { return }
+        panel.setFrameOrigin(NSPoint(x: panel.frame.origin.x, y: y))
+    }
+
     /// True when the list has more rows than fit. A scroll gesture then belongs to the
     /// list, not to the dismiss gesture.
     /// Read by the morph probe, and by anything else that needs to know what the
@@ -869,6 +987,8 @@ final class IslandController {
     }
 
     private var lastLoggedScale: CGFloat = 1
+    private var lastLoggedOriginY: CGFloat = 0
+    private var panelSlide: PanelSlide?
     /// The scale the hover is currently aiming at, so a tick that changes nothing does
     /// not restart the animation.
     private var hoverScale: CGFloat = 1

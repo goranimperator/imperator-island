@@ -8,8 +8,8 @@ Started from the Claudius Island codebase, kept for its island geometry and menu
 
 1. macOS writes each delivered notification to a store on disk.
 2. The app reads that store half a second at a time and picks up whatever is new.
-3. The island expands from nothing into a black pill with the sending app's icon on the left and as much of the title and summary as fits beside it, capped at 300 points, with an ellipsis where the text runs out.
-4. It collapses on its own after 1 to 5 seconds, set in Settings. The expand and the collapse each take 0.30 s, and the hold starts once the pill has finished expanding.
+3. The pill fades in at 200 points wide and 10 points above its resting place, then grows to its full width and drops into place. It carries the sending app's icon on the left and as much of the title and summary as fits beside it, capped at 300 points, with an ellipsis where the text runs out.
+4. It collapses on its own after 1 to 5 seconds, set in Settings. The entry and the exit each take 0.30 s. The pill leaves the way it came: it shrinks back to 200 points wide, lifts 10 points and fades out. The hold starts once the pill has finished expanding.
 5. A click on the pill opens the app that sent the notification.
 6. A swipe down on the pill is meant to open a preview with the full text and an Open app button, and a swipe up to dismiss. Both are wired and unit tested in the direction math, but no real gesture has confirmed them yet.
 

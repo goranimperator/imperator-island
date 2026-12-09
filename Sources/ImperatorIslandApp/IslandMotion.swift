@@ -18,10 +18,43 @@ enum IslandMotion {
         .timingCurve(controlPoint1.x, controlPoint1.y, controlPoint2.x, controlPoint2.y, duration: duration)
     }
 
+    /// The same curve, evaluated in code. The window lift is moved once per frame from
+    /// the display link, because a window frame animation does not run on the layer's
+    /// clock. The duration comes from the caller, so the window and the layer can never
+    /// disagree about how long the move takes. Bisection on x, since x(t) has no closed
+    /// form here.
+    static func progress(at elapsed: Double, duration: Double) -> Double {
+        guard duration > 0 else { return 1 }
+        let target = min(1, max(0, elapsed / duration))
+        guard target > 0, target < 1 else { return target }
+        func x(_ s: Double) -> Double {
+            let u = 1 - s
+            return 3 * u * u * s * controlPoint1.x + 3 * u * s * s * controlPoint2.x + s * s * s
+        }
+        var low = 0.0
+        var high = 1.0
+        for _ in 0 ..< 20 {
+            let middle = (low + high) / 2
+            if x(middle) < target { low = middle } else { high = middle }
+        }
+        let s = (low + high) / 2
+        let u = 1 - s
+        return 3 * u * u * s * controlPoint1.y + 3 * u * s * s * controlPoint2.y + s * s * s
+    }
+
     /// The entry, as a SwiftUI animation and as a plain duration for the layer
     /// transform that scales the whole island, glass included.
     static let pillIn = Animation.timingCurve(0.16, 1.0, 0.30, 1.0, duration: 0.30)
     static let pillInDuration: Double = 0.30
+    /// The width the entry starts from. Growing from zero made the first frames a
+    /// dot, so the pill looked like it dropped in from nothing. It now starts at a
+    /// readable width and only covers the rest of the way, while it fades in.
+    static let entryStartWidth: CGFloat = 200
+    /// How far above its rest position the island starts, and how far up it goes on the
+    /// way out. The rest position is the menu bar plus 17 pt; this puts the start at the
+    /// menu bar plus 7 pt, so the pill drops the last 10 pt as it appears and lifts the
+    /// same 10 pt when it leaves.
+    static let entryLift: CGFloat = 10
     static let widthChange = Animation.timingCurve(0.16, 1.0, 0.30, 1.0, duration: 0.30)
     static let hover = Animation.timingCurve(0.16, 1.0, 0.30, 1.0, duration: 0.30)
     static let rowIn = Animation.timingCurve(0.16, 1.0, 0.30, 1.0, duration: 0.30)
