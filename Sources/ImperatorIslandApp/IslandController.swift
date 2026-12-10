@@ -401,7 +401,9 @@ final class IslandController {
         }
         panel.onScrollClose = { [weak self] in
             guard let self else { return }
-            if self.model.phase == .expanded && self.listIsScrollable { return }
+            // A scroll inside the open list belongs to the list and never closes it.
+            // Closing is a click outside, Escape, or a scroll up in the menu bar.
+            guard self.model.phase != .expanded else { return }
             self.logger.info("dismiss: swipe up")
             self.dismissIsland()
         }
@@ -412,8 +414,10 @@ final class IslandController {
                 return
             }
             guard self.model.phase == .expanded else { return }
-            // Second swipe down, now over the list: open the row under the pointer so
-            // the rest of the text can be read inside the glass.
+            // A scroll over a list that has somewhere to go scrolls the rows. Only a
+            // list that fits whole gives the gesture away, and then it opens the row
+            // under the pointer so the rest of the text can be read in the glass.
+            guard !self.listIsScrollable else { return }
             let row = self.rowUnderPointer()
             self.logger.info("detail: swipe down, row \(row ?? -1, privacy: .public)")
             self.model.toggleDetail(for: row)
@@ -709,6 +713,14 @@ final class IslandController {
         } else {
             model.dismiss()
         }
+    }
+
+    /// Scroll up in the menu bar. Closing the list is the same path as a click
+    /// outside. False when no list is open, so a single pill keeps its own swipe.
+    func dismissOpenList() -> Bool {
+        guard model.phase == .expanded else { return false }
+        dismissIsland()
+        return true
     }
 
     private func beginClose(dismissing: Bool = false) {

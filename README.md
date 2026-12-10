@@ -20,13 +20,13 @@ Resting the pointer on the pill pauses the countdown, so there is time to click 
 | Gesture | Result |
 |---|---|
 | Click the pill | Opens the sending app, island closes |
-| Swipe down | Preview: full text, time, Open app, Dismiss. Wired, not yet confirmed with a real gesture |
-| Swipe up | Dismiss. Wired, not yet confirmed with a real gesture |
+| Scroll down | Scrolls the list. Over a list that fits whole, it opens the row: full text, time, Open app, Dismiss |
+| Scroll up | Dismisses the pill. Inside the open list it only scrolls, and never closes the list |
 | Click elsewhere | Dismiss |
 | Escape | Dismiss |
 | Click in preview | Nothing. The buttons are the actions there |
 
-The two swipes are read by the panel's own `scrollWheel`, not by the menu bar path, so they are a separate mechanism from the gesture that is broken there. No log line in the last day shows a real one, so treat them as intended behavior until they have been tried.
+Scrolls inside the island are read by the panel's own `scrollWheel`, not by the menu bar path, so they are a separate mechanism from the gesture that is broken there. A scroll never closes the open list: a list you cannot scroll away from by accident stays open until you click outside, press Escape or scroll up in the menu bar. No log line shows a real scroll inside the island yet, so treat that part as intended behavior until it has been tried.
 
 ## The menu bar icon
 
@@ -36,6 +36,7 @@ The two swipes are read by the panel's own `scrollWheel`, not by the menu bar pa
 | Double click | The notification list |
 | Right click | The menu, at once |
 | Scroll down | The notification list. Over the icon or anywhere in the menu bar |
+| Scroll up | Closes the open list. A single pill is left alone |
 | Swipe down | Nothing yet. The drag never reaches the app, see below and NOTES.md |
 
 The half second before the menu is deliberate: the app has to know the first click is not the start of a double click. The window is the app's own 0.5 s, not the system's double click setting, which can be nearly two seconds.

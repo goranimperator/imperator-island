@@ -304,6 +304,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return shown
     }
 
+    /// Scroll up in the menu bar. False when no list is open.
+    @discardableResult
+    func closeNotificationList() -> Bool {
+        island?.dismissOpenList() ?? false
+    }
+
     private func ingest(_ notification: IslandNotification) {
         if notification.bundleIdentifier == Bundle.main.bundleIdentifier { return }
         // The sender is already in front of the user, so the notification has been

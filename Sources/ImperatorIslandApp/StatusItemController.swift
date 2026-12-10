@@ -274,14 +274,21 @@ final class StatusItemController {
         lastScrollAt = now
         guard !scrollConsumed else { return }
         scrollTravel += travel
-        // Down the page, the same direction as the broken swipe down.
-        guard scrollTravel <= -IslandSwipe.threshold else { return }
-        scrollTravel = 0
-        scrollConsumed = true
-        // The menu is already up, so there is nothing to open.
-        guard !panel.isVisible else { return }
-        let shown = app.showNotificationList()
-        logger.info("menu bar scroll, list shown \(shown, privacy: .public)")
+        // Down the page opens the list and up closes it, with the same threshold in
+        // both directions, so one gesture does one thing.
+        if scrollTravel <= -IslandSwipe.threshold {
+            scrollTravel = 0
+            scrollConsumed = true
+            // The menu is already up, so there is nothing to open.
+            guard !panel.isVisible else { return }
+            let shown = app.showNotificationList()
+            logger.info("menu bar scroll, list shown \(shown, privacy: .public)")
+        } else if scrollTravel >= IslandSwipe.threshold {
+            scrollTravel = 0
+            scrollConsumed = true
+            let closed = app.closeNotificationList()
+            logger.info("menu bar scroll up, list closed \(closed, privacy: .public)")
+        }
     }
 
     /// The bar is the strip between the top of the screen and the top of the usable area.

@@ -18,7 +18,15 @@ on the drag path at all.
 - Downward travel of `IslandSwipe.threshold` (40 points) opens. A trackpad reports real
   points; a mouse wheel reports about three points a notch and no phase, so `wheelTravel`
   counts a notch as ten. Two or three notches are enough.
-- The menu panel being open blocks it, because there is nothing to open then.
+- Upward travel of the same threshold closes the open list again, through
+  `IslandController.dismissOpenList()`. That is the click-outside path, so the list leaves
+  with the usual shrinking exit. A pill on its own is left alone: its own scroll up still
+  dismisses it.
+- The menu panel being open blocks the open step, because there is nothing to open then.
+
+A scroll inside the island never closes the list, whether or not the rows scroll. The rule
+is that scroll belongs to the list it is over, and closing is a click outside, Escape, or a
+scroll up in the menu bar.
 
 What to check: scroll down over the bar or the icon and look for
 `menu bar scroll, list shown true`. If nothing appears, the app may need the Accessibility
