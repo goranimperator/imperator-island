@@ -6,10 +6,11 @@ struct MenuPanelView: View {
     @State private var launchAtLogin = LaunchAtLogin.isEnabled
 
     var body: some View {
+        // No status band. The reader's state lives in Settings, with the explanation
+        // and both access buttons. Repeating the sentence here only gave the menu a
+        // second place to say the same thing.
         VStack(spacing: 0) {
             header
-            Divider()
-            stateBand
             Divider()
             actionsBand
             Divider()
@@ -34,27 +35,6 @@ struct MenuPanelView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-    }
-
-    private var stateBand: some View {
-        HStack(spacing: 10) {
-            Image(systemName: app.state.isReady ? "bell.badge" : "exclamationmark.triangle.fill")
-                .font(.system(size: 16))
-                .foregroundStyle(app.state.isReady ? Color.secondary : Color.orange)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(verbatim: app.state.sentence)
-                    .font(.system(size: 12, weight: .medium))
-                Text(verbatim: "All notifications, one island")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
-            HoverButton(action: { app.checkAccessAgain() }) {
-                Text("Check").font(.caption)
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
     }
 
     private var actionsBand: some View {

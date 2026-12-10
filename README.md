@@ -66,18 +66,15 @@ The button at the bottom of the queue clears the whole notification centre, not 
 
 ## Settings
 
-**General**
+One page, no tabs.
+
 - Keep on screen: 1, 2, 3, 4 or 5 seconds.
 - Open at Login.
 - Access: Full Disk Access state, a button to open that pane, and Check again.
 - Native banners: a button to the Notifications pane.
 - Test notification.
 
-**Apps**
-- Every installed app with a switch. On means the island shows it; off means its notifications are dropped before they reach the island.
-- Search field, and Choose Apps… for a bundle the scan cannot reach.
-- A section for bundle identifiers the store has shown that the scan did not find, so a web app is never invisible here.
-- Scan external drives, on by default, three levels below the drive root.
+There is no per app switch here. System Settings decides which apps may send notifications, and the store only holds what it delivered, so a second list of apps inside this app could only drift from that decision.
 
 ## The part macOS does not allow
 

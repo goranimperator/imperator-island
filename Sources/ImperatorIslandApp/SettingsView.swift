@@ -6,16 +6,12 @@ struct SettingsView: View {
     let app: AppDelegate
     @Bindable private var settings = AppSettings.shared
 
+    /// One page, no tabs. Which apps reach the island is decided in System Settings,
+    /// under Notifications, so a switch for each app here only repeated that setting
+    /// and could disagree with it.
     var body: some View {
-        TabView {
-            Tab("General", systemImage: "slider.horizontal.3") {
-                general
-            }
-            Tab("Apps", systemImage: "square.grid.2x2") {
-                AppPickerView(app: app)
-            }
-        }
-        .frame(width: 560, height: 620)
+        general
+            .frame(width: 560, height: 520)
     }
 
     private var general: some View {

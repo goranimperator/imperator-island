@@ -9,9 +9,6 @@ import os
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var state: NotificationWatcher.State = .starting
-    /// Every bundle identifier the store has shown, so an app that the scan cannot
-    /// find still gets a switch in Settings.
-    var seenBundleIDs: Set<String> = []
     var queuedCount = 0
 
     let settings = AppSettings.shared
@@ -321,11 +318,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             logger.info("skip \(notification.id) \(notification.bundleIdentifier, privacy: .public): app is frontmost")
             return
         }
-        guard settings.isEnabled(notification.bundleIdentifier) else {
-            logger.info("skip \(notification.id) \(notification.bundleIdentifier, privacy: .public): switched off in settings")
-            return
-        }
-
         // Some apps repost the same text twice, once for the banner and once for the
         // list. Two identical bodies in a row within a second are one notification.
         let key = "\(notification.bundleIdentifier)|\(notification.title)|\(notification.body)"
@@ -336,7 +328,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         lastIngest = (key, now)
 
-        seenBundleIDs.insert(notification.bundleIdentifier)
         logger.notice("present \(notification.id) \(notification.bundleIdentifier, privacy: .public)")
         model?.present(notification, appName: AppIcons.name(for: notification.bundleIdentifier))
     }
@@ -372,7 +363,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let view = SettingsView(app: self)
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 560, height: 620),
+            contentRect: NSRect(x: 0, y: 0, width: 560, height: 520),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false
