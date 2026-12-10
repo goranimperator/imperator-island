@@ -2,6 +2,29 @@
 
 Working notes that are not user documentation. Read this before picking the repo up again.
 
+## Scroll down opens the list (added 2026-12-10, not yet tried for real)
+
+A drag is a press, some moves and a release, and none of the three reliably reaches the app
+from the menu bar. A scroll is a single event kind, so it is the way in that does not depend
+on the drag path at all.
+
+- `StatusItemController.installMenuBarScroll()` adds a global and a local `.scrollWheel`
+  monitor. The global one sees scrolls that go to other apps, the local one sees the scroll
+  over our own icon. Both call `menuBarScrolled`, and only one of them answers each event.
+- The pointer must be in the menu bar band when the scroll arrives, judged by the same
+  `isInMenuBar` as the press path.
+- Travel is accumulated for 0.35 s and one gesture opens the list once. Momentum events are
+  ignored, since inertia keeps arriving after the fingers lift.
+- Downward travel of `IslandSwipe.threshold` (40 points) opens. A trackpad reports real
+  points; a mouse wheel reports about three points a notch and no phase, so `wheelTravel`
+  counts a notch as ten. Two or three notches are enough.
+- The menu panel being open blocks it, because there is nothing to open then.
+
+What to check: scroll down over the bar or the icon and look for
+`menu bar scroll, list shown true`. If nothing appears, the app may need the Accessibility
+permission before a global scroll monitor reports anything. That is the first thing to look
+at.
+
 ## Swipe down does not open the list (open, 2026-12-06)
 
 Status: broken in build 66409 and in every build before it. Double click on the status item opens the list; swipe down from the icon and swipe down elsewhere in the menu bar do nothing.

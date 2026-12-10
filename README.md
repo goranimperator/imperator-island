@@ -35,13 +35,18 @@ The two swipes are read by the panel's own `scrollWheel`, not by the menu bar pa
 | Click | The menu, half a second later |
 | Double click | The notification list |
 | Right click | The menu, at once |
+| Scroll down | The notification list. Over the icon or anywhere in the menu bar |
 | Swipe down | Nothing yet. The drag never reaches the app, see below and NOTES.md |
 
 The half second before the menu is deliberate: the app has to know the first click is not the start of a double click. The window is the app's own 0.5 s, not the system's double click setting, which can be nearly two seconds.
 
 Clicks are read by hand, from a transparent view over the status button. Two mouse downs within half a second are a double click; `clickCount` reports 1 for both clicks on macOS 27 and cannot be used.
 
-Swipe down is meant to open the list as well, from the icon and from anywhere in the menu bar, and it does not work. The code is there (a hand written drag loop on the icon, and a global monitor over the menu bar band), but no drag is delivered to the app, in either place. Double click is the way in for now. NOTES.md records what was tried and the next step.
+Scroll down opens the list as well, from the icon and from anywhere in the menu bar. A trackpad swipe of 40 points is enough, and a mouse wheel needs two or three notches. A scroll is one event, so there is no press and release to lose on the way, which is why it works where a drag does not.
+
+A drag down is meant to do the same, and it does not work. The code is there (a hand written drag loop on the icon, and a global monitor over the menu bar band), but no drag is delivered to the app, in either place. Double click and scroll down are the ways in for now. NOTES.md records what was tried and the next step.
+
+No real scroll has been tried yet, so the scroll path is unconfirmed too. Watch for the line `menu bar scroll, list shown true` in the log.
 
 ## The notification list
 

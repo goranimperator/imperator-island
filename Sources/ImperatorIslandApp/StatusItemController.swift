@@ -16,6 +16,14 @@ final class StatusItemController {
     /// drag of its own. Global monitors see clicks on other apps' menu bar items, which
     /// is the whole bar except our own icon.
     private var menuBarMonitor: Any?
+    /// Menu bar wide scroll: a trackpad swipe or a few wheel notches over the bar opens
+    /// the list. A drag needs a press and a release that never arrive; a scroll is one
+    /// kind of event, so there is nothing to lose on the way.
+    private var menuBarScrollMonitor: Any?
+    private var menuBarScrollLocalMonitor: Any?
+    private var scrollTravel: CGFloat = 0
+    private var lastScrollAt = Date.distantPast
+    private var scrollConsumed = false
     private var menuBarDragMonitors: [Any] = []
     private var menuBarDragStart: NSPoint?
     private var menuBarDragging = false
@@ -77,6 +85,7 @@ final class StatusItemController {
         }
         button.addSubview(overlay)
         installMenuBarSwipe()
+        installMenuBarScroll()
         logger.info("status item frame \(String(describing: button.bounds), privacy: .public), overlay \(String(describing: overlay.frame), privacy: .public)")
         updateBadge(app.queuedCount)
     }
@@ -211,6 +220,68 @@ final class StatusItemController {
         menuBarDragMonitors.removeAll()
         menuBarDragStart = nil
         menuBarDragging = false
+    }
+
+    /// Scroll down over the bar opens the list. The pointer has to be in the bar band
+    /// when the gesture starts, so a scroll inside any app stays with that app.
+    ///
+    /// Two monitors: a global one sees scrolls that go to other apps, and a local one
+    /// sees the scroll over our own icon, which belongs to this app. Both feed the same
+    /// accumulator, since only one of them answers each event.
+    private func installMenuBarScroll() {
+        guard menuBarScrollMonitor == nil else { return }
+        menuBarScrollMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.scrollWheel]) { [weak self] event in
+            // Read the event here. It is only valid while this handler runs.
+            let travel = IslandSwipe.wheelTravel(
+                event.scrollingDeltaY,
+                inverted: event.isDirectionInvertedFromDevice,
+                precise: event.hasPreciseScrollingDeltas
+            )
+            let momentum = event.momentumPhase != []
+            let point = NSEvent.mouseLocation
+            Task { @MainActor in
+                self?.menuBarScrolled(travel: travel, momentum: momentum, at: point)
+            }
+        }
+        menuBarScrollLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel]) { [weak self] event in
+            let travel = IslandSwipe.wheelTravel(
+                event.scrollingDeltaY,
+                inverted: event.isDirectionInvertedFromDevice,
+                precise: event.hasPreciseScrollingDeltas
+            )
+            let momentum = event.momentumPhase != []
+            let point = NSEvent.mouseLocation
+            Task { @MainActor in
+                self?.menuBarScrolled(travel: travel, momentum: momentum, at: point)
+            }
+            return event
+        }
+    }
+
+    private func menuBarScrolled(travel: CGFloat, momentum: Bool, at point: NSPoint) {
+        // Inertia keeps coming after the fingers lift. The list opens on the fingers,
+        // not on the coast that follows them.
+        if momentum { return }
+        guard isInMenuBar(point) else {
+            scrollTravel = 0
+            return
+        }
+        let now = Date.now
+        if now.timeIntervalSince(lastScrollAt) > 0.35 {
+            scrollTravel = 0
+            scrollConsumed = false
+        }
+        lastScrollAt = now
+        guard !scrollConsumed else { return }
+        scrollTravel += travel
+        // Down the page, the same direction as the broken swipe down.
+        guard scrollTravel <= -IslandSwipe.threshold else { return }
+        scrollTravel = 0
+        scrollConsumed = true
+        // The menu is already up, so there is nothing to open.
+        guard !panel.isVisible else { return }
+        let shown = app.showNotificationList()
+        logger.info("menu bar scroll, list shown \(shown, privacy: .public)")
     }
 
     /// The bar is the strip between the top of the screen and the top of the usable area.

@@ -15,7 +15,7 @@ Acceptance ledger. A gate is met only when its CHECK exits zero AND its EXPECT m
 ## G3 All tests pass
 
 - CHECK: `swift test 2>&1 | tail -3`
-- EXPECT: `Test run with 82 tests in 13 suites passed`
+- EXPECT: `Test run with 85 tests in 13 suites passed`
 
 ## G4 The binary is stamped with the newest SDK
 

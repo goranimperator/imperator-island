@@ -47,6 +47,28 @@ struct IslandSwipeTests {
         #expect(IslandSwipe.action(accumulated: -IslandSwipe.threshold) == .expand)
     }
 
+    @Test("A trackpad scroll keeps its own size")
+    func preciseTravelIsUnscaled() {
+        #expect(IslandSwipe.wheelTravel(-60, inverted: true, precise: true) == 60)
+        #expect(IslandSwipe.wheelTravel(60, inverted: true, precise: true) == -60)
+    }
+
+    @Test("Two wheel notches down open the list")
+    func wheelNotchesReachThreshold() {
+        // A notch is about three points on a mouse wheel, reported as coarse deltas.
+        let one = IslandSwipe.wheelTravel(-3, inverted: false, precise: false)
+        #expect(one == -30)
+        #expect(IslandSwipe.action(accumulated: one) == nil)
+        #expect(IslandSwipe.action(accumulated: one * 2) == .expand)
+    }
+
+    @Test("A wheel turned the other way reads as up")
+    func wheelUpReadsAsUp() {
+        let up = IslandSwipe.wheelTravel(3, inverted: false, precise: false)
+        #expect(up == 30)
+        #expect(IslandSwipe.action(accumulated: up * 2) == .dismiss)
+    }
+
     @Test("Ordinary trackpad events add up to a gesture")
     func smallEventSumReachesThreshold() {
         let total = [14.0, 15.0, 13.0].reduce(CGFloat.zero) {

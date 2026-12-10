@@ -20,6 +20,14 @@ public enum IslandSwipe {
         inverted ? -deltaY : deltaY
     }
 
+    /// The wheel is not a trackpad: one notch carries about three points and no phase,
+    /// so each notch is counted as ten points and two or three of them make a gesture
+    /// instead of the fifteen a trackpad needs.
+    public static func wheelTravel(_ deltaY: CGFloat, inverted: Bool, precise: Bool) -> CGFloat {
+        let travel = fingerDelta(deltaY, inverted: inverted)
+        return precise ? travel : travel * 10
+    }
+
     /// Swipe up dismisses the island. Swipe down expands it, the same result as a
     /// click on the pill, for people who never want to reach for the pointer.
     public static func action(accumulated: CGFloat) -> IslandSwipeAction? {
