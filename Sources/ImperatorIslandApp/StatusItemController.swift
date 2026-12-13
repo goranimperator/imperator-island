@@ -183,8 +183,6 @@ final class StatusItemController {
 
     func close() {
         removeMonitors()
-        // A question left pending would pop up again the next time the menu opens.
-        app.isConfirmingClearAll = false
         panel.orderOut(nil)
     }
 

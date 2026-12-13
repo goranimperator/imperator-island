@@ -11,8 +11,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var state: NotificationWatcher.State = .starting
     /// Notifications waiting that nobody has seen, for the menu bar badge.
     var pendingCount = 0
-    /// True while the menu shows the Clear all question.
-    var isConfirmingClearAll = false
 
     let settings = AppSettings.shared
 
@@ -62,7 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.model?.removeAll(bundleIdentifier: bundleIdentifier)
         }
         model.onRequestClearAll = { [weak self] in
-            self?.askToClearAll()
+            self?.clearAll()
         }
         self.model = model
         self.island = island
@@ -141,23 +139,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 try? await Task.sleep(for: .seconds(1.0))
                 self.model?.toggleDetail(for: self.model?.rows.first?.id)
                 try? await Task.sleep(for: .seconds(8))
-                exit(0)
-            }
-        }
-        if arguments.contains("--probe-confirm") {
-            // Opens the Clear all question the way the list's button does, holds it for a
-            // screenshot, then answers Cancel by quitting. Nothing is cleared.
-            model.present(probeNotification(title: "Confirm probe", body: "The list asks before it clears"), appName: "Mail")
-            Task { @MainActor in
-                try? await Task.sleep(for: .seconds(1.5))
-                self.model?.expand()
-                try? await Task.sleep(for: .seconds(1.0))
-                self.model?.requestClearAll()
-                try? await Task.sleep(for: .seconds(1.0))
-                let sheet = NSApp.windows.contains { $0.isVisible && $0.isSheet }
-                self.logger.notice("probe confirm: asking \(self.isConfirmingClearAll, privacy: .public), sheet on screen \(sheet, privacy: .public)")
-                print("probe confirm: asking \(self.isConfirmingClearAll) sheet \(sheet)")
-                try? await Task.sleep(for: .seconds(6))
                 exit(0)
             }
         }
@@ -367,17 +348,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model?.clearState ?? .idle
     }
 
-    /// Both Clear all buttons land here, and neither clears anything. The question is
-    /// asked in the menu, the way every Imperator app confirms a destructive action, so
-    /// the island's list closes first and the menu opens with the question in it.
-    func askToClearAll() {
-        guard clearState != .clearing else { return }
-        _ = island?.dismissOpenList()
-        statusItemController?.open()
-        isConfirmingClearAll = true
-    }
-
-    /// Clear all, confirmed. The queue empties at once and the notification centre
+    /// Clear all. Both buttons land here, with no question first. The queue empties at once and the notification centre
     /// follows off the main thread; the buttons then say what the store says.
     func clearAll() {
         guard let model, model.clearAll() else { return }

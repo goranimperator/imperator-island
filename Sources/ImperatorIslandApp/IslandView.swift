@@ -187,8 +187,7 @@ struct QueueList: View {
             VStack {
                 Spacer(minLength: 0)
                 ClearAllButton(state: model.clearState) {
-                    // Asks first. The list closes and the menu opens with the question,
-                    // and the rows go only once the answer is yes.
+                    // No question first: the rows go at once.
                     model.requestClearAll()
                 }
                 .frame(maxWidth: 160)
@@ -411,9 +410,9 @@ private struct ClearAllButton: View {
     }
 }
 
-/// The one button in the list: glass tinted with the brand red, so it reads as a button
-/// and not as another row. Plain button style and a glass effect that is not interactive,
-/// because the system's glass button styles bring a hover and press effect with them.
+/// The one button in the list: plain glass like the rows, with no tint, so it is not
+/// red at rest or when pressed. A glass effect that is not interactive, and the plain
+/// button style, because the system's glass button styles bring a hover and press effect.
 private struct CapsuleButton: View {
     let title: String
     let action: () -> Void
@@ -428,7 +427,7 @@ private struct CapsuleButton: View {
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
-                .glassEffect(.regular.tint(AppColors.brand.opacity(0.85)), in: Capsule(style: .continuous))
+                .glassEffect(.regular, in: Capsule(style: .continuous))
                 .contentShape(Capsule(style: .continuous))
         }
         .buttonStyle(.plain)

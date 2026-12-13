@@ -95,13 +95,15 @@ Scope: fix every finding from the 2026-12-12 review, bring the app up to the Imp
   EXPECT: Suite "Scroll gesture" passed
   EVIDENCE: automatic-evidence=v1; definition-sha256=c2bc6fdd8d0f899a608b770c5d8be2a3c2225f9b715159efb1f07a2573f59536; exit=0; EXPECT=matched; output-sha256=3f439fa4d2c1eff3f5d79881855733accbd1aafe81a33df188b8af52af8930b2; output-bytes=1465; shell=/bin/sh; cwd=/Users/goran/Code/imperator/imperator-island; path=dc3bf09959ca/33 entries
 
-- [x] G19: both Clear all buttons ask for confirmation with a destructive button before anything is deleted
-  CHECK: grep -q "role: .destructive) { app.clearAll() }" Sources/ImperatorIslandApp/MenuPanelView.swift && ! grep -n "clearAll()" Sources/ImperatorIslandApp/IslandView.swift | grep -v requestClearAll && ! grep -n "model.clearAll()\|app.clearAll()" Sources/ImperatorIslandApp/MenuPanelView.swift | grep -v destructive && echo "confirm first"
-  EXPECT: confirm first
-  EVIDENCE: automatic-evidence=v1; definition-sha256=2b7e20e7d6167911cc4c4ac8348431c618324479ef90510cb83993bc2f148041; exit=0; EXPECT=matched; output-sha256=7ac4f4a29c0bb505ccfa15fde24d0d08197a4d2e4fcb6c3b9e1b90f9c4072f0b; output-bytes=14; shell=/bin/sh; cwd=/Users/goran/Code/imperator/imperator-island; path=dc3bf09959ca/33 entries
+- [x] G19: both Clear all buttons call the same clear, and no alert stands in front of it
+  CHECK: ! grep -rn "isConfirmingClearAll\|askToClearAll\|\.alert(" Sources/ImperatorIslandApp && grep -q "{ app.clearAll() }" Sources/ImperatorIslandApp/MenuPanelView.swift && grep -q "self?.clearAll()" Sources/ImperatorIslandApp/AppDelegate.swift && echo "direct clear"
+  EXPECT: direct clear
+  EVIDENCE: automatic-evidence=v1; definition-sha256=c880494b1d7108fc4ffec1324c8cf4bd24d97a75097aeba1835487b162f83019; exit=0; EXPECT=matched; output-sha256=b4de467fb9ffe77d1c5a304d64f64ecd404b557aac52f770bbcb94aaa574fe50; output-bytes=13; shell=/bin/sh; cwd=/Users/goran/Code/imperator/imperator-island; path=dc3bf09959ca/33 entries
 
-- [ ] G20: the confirmation appears on screen and Cancel leaves Notification Center untouched
-  EVIDENCE: pending
+- [x] G20: the Clear all button carries no brand red tint
+  CHECK: ! grep -n "tint(AppColors.brand" Sources/ImperatorIslandApp/IslandView.swift && echo "neutral glass"
+  EXPECT: neutral glass
+  EVIDENCE: automatic-evidence=v1; definition-sha256=92786b065338ae0b935e78b496d666bb7c991122fe6d025622d09063e7d55e5c; exit=0; EXPECT=matched; output-sha256=2a362eacc36a70ce51665207be6ef04e76d8e02cf6708527608ef014984d0182; output-bytes=14; shell=/bin/sh; cwd=/Users/goran/Code/imperator/imperator-island; path=dc3bf09959ca/33 entries
 
 - [x] G21: the bundle identity follows the Imperator naming
   CHECK: for key in CFBundleIdentifier CFBundleName CFBundleDisplayName NSHumanReadableCopyright; do /usr/libexec/PlistBuddy -c "Print :$key" Resources/Info.plist; done

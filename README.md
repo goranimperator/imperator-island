@@ -77,7 +77,8 @@ The list opens even when it has nothing to show, with the line `No notifications
 
 ## Clear all
 
-Both Clear all buttons, the one in the list and the one in the menu, ask first: the list closes, the menu opens and an alert says what will be cleared. Cancel leaves everything as it was. The button at the bottom of the queue clears the whole notification centre, not just the rows the island is holding. It cannot be undone. It floats over the list's bottom band, and rows fade out before they reach it. The button is only drawn when the list has rows.
+Both Clear all buttons, the one in the list and the one in the menu, clear at once, with no question first.
+The button at the bottom of the queue clears the whole notification centre, not just the rows the island is holding. It cannot be undone. It floats over the list's bottom band, and rows fade out before they reach it. The button is only drawn when the list has rows.
 
 - The queue empties and the reader's cursor resets, so the next notification that arrives is shown instead of skipped.
 - The app's own delivered notifications are removed.

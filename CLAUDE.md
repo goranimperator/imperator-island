@@ -11,7 +11,7 @@ make bundle
 node ~/.claude/skills/unlazy/scripts/gate-check.mjs --status GATES.md
 ```
 
-`make bundle` signs `build/ImperatorIsland.app` with the "Imperator Dev" identity. Probe flags (`--probe-overlap`, `--probe-list`, `--probe-detail`, `--probe-confirm`, `--probe-morph`, `--probe-store`) drive the island without a mouse. `--probe-clear` clears the real Notification Center: never run it in a session.
+`make bundle` signs `build/ImperatorIsland.app` with the "Imperator Dev" identity. Probe flags (`--probe-overlap`, `--probe-list`, `--probe-detail`, `--probe-morph`, `--probe-store`) drive the island without a mouse. `--probe-clear` clears the real Notification Center: never run it in a session.
 
 ## Layout
 

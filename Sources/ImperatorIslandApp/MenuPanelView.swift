@@ -17,14 +17,6 @@ struct MenuPanelView: View {
         }
         .frame(width: MenuPanelMetrics.width)
         .background(Color.black.opacity(0.15))
-        // Brandbook 7.7: a SwiftUI alert with Cancel and a destructive action. Both Clear
-        // all buttons, here and in the island's list, end up asking this one question.
-        .alert("Clear all notifications?", isPresented: $app.isConfirmingClearAll) {
-            Button("Cancel", role: .cancel) { }
-            Button("Clear all", role: .destructive) { app.clearAll() }
-        } message: {
-            Text(ClearAllCopy.warning)
-        }
     }
 
     private var header: some View {
@@ -43,7 +35,7 @@ struct MenuPanelView: View {
     private var actionsBand: some View {
         HStack(spacing: 8) {
             PanelButton(title: "Test notification") { app.testNotification() }
-            PanelButton(title: app.clearState.buttonTitle) { app.askToClearAll() }
+            PanelButton(title: app.clearState.buttonTitle) { app.clearAll() }
                 .disabled(app.clearState == .clearing)
                 .help(app.clearState.helpText)
         }
