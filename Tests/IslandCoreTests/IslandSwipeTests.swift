@@ -76,4 +76,18 @@ struct IslandSwipeTests {
         }
         #expect(IslandSwipe.action(accumulated: total) == .dismiss)
     }
+
+    @Test("A press released lower than it started is a swipe down")
+    func pressReleasedLowerIsASwipe() {
+        #expect(IslandSwipe.isDownSwipe(from: CGPoint(x: 100, y: 900), to: CGPoint(x: 104, y: 880)))
+        #expect(IslandSwipe.isDownSwipe(from: CGPoint(x: 100, y: 900), to: CGPoint(x: 100, y: 900 - IslandSwipe.swipeDistance)),
+                "the distance is inclusive")
+    }
+
+    @Test("Short, upward or sideways travel is not a swipe down")
+    func otherTravelIsNotASwipe() {
+        #expect(!IslandSwipe.isDownSwipe(from: CGPoint(x: 100, y: 900), to: CGPoint(x: 100, y: 890)), "too short")
+        #expect(!IslandSwipe.isDownSwipe(from: CGPoint(x: 100, y: 900), to: CGPoint(x: 100, y: 940)), "upwards")
+        #expect(!IslandSwipe.isDownSwipe(from: CGPoint(x: 100, y: 900), to: CGPoint(x: 140, y: 870)), "more sideways than down")
+    }
 }

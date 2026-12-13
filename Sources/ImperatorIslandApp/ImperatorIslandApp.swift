@@ -14,6 +14,9 @@ enum ImperatorIslandMain {
         if CommandLine.arguments.contains("--probe-pill-height") {
             PillMeasure.run()
         }
+        // Before the delegate exists: it reads its settings when it is built, and the
+        // values saved under the old bundle id must be in place by then.
+        DefaultsMigration.run()
         let app = NSApplication.shared
         let delegate = AppDelegate()
         Self.delegate = delegate

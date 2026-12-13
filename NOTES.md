@@ -29,7 +29,7 @@ is that scroll belongs to the list it is over, and closing is a click outside, E
 scroll up in the menu bar.
 
 What to check: scroll down over the bar or the icon and look for
-`menu bar scroll, list shown true`. If nothing appears, the app may need the Accessibility
+`menu bar scroll, list opened`. If nothing appears, the app may need the Accessibility
 permission before a global scroll monitor reports anything. That is the first thing to look
 at.
 
@@ -47,9 +47,9 @@ What is in place:
 
 What to look at next:
 
-1. Log while the user swipes: `log show --last 5m --info --debug --predicate 'subsystem == "com.goran.ImperatorIsland"' --style compact`. Presence or absence of `status event dragged`, `status event up`, `menu bar press at` tells which layer is dead.
+1. Log while the user swipes: `log show --last 5m --info --debug --predicate 'subsystem == "com.goranimperator.ImperatorIsland"' --style compact`. Presence or absence of `status event dragged`, `status event up`, `menu bar press at` tells which layer is dead.
 2. If `status event dragged` shows but no `status drag started`, the movement threshold or `NSEvent.mouseLocation` is the problem.
 3. If nothing at all shows, the status item is taking the drag in a tracking loop before the app sees it. Next candidate: a session `CGEvent` tap on `.leftMouseDragged` restricted to the menu bar band, which needs the Accessibility permission.
 4. Menu bar path may need the same event tap, because global monitors can be skipped while the WindowServer runs its own menu bar tracking.
 
-Do not claim the gesture works until a real swipe has been done by Goran and the log shows `swipe down, list shown true` or `menu bar swipe, list shown true`.
+Do not claim the gesture works until a real swipe has been done by Goran and the log shows `status swipe down, list opened` or `menu bar swipe, list opened`.

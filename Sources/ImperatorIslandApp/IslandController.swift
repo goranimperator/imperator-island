@@ -11,7 +11,7 @@ final class IslandPanel: NSPanel {
     var onScrollClose: (() -> Void)?
     var onScrollExpand: (() -> Void)?
 
-    private let logger = Logger(subsystem: "com.goran.ImperatorIsland", category: "hit")
+    private let logger = Logger(subsystem: AppIdentity.bundleIdentifier, category: "hit")
 
     /// Every click that reaches the window at all. A click that is missing from here did
     /// not reach the island, and one that stops here was swallowed by the hit test.
@@ -24,9 +24,10 @@ final class IslandPanel: NSPanel {
         super.sendEvent(event)
     }
 
-    private var accumulatedScroll: CGFloat = 0
-    private var lastScroll = Date.distantPast
-    private var gestureConsumed = false
+    /// One swipe is dozens of events. The action must fire once per gesture, and the
+    /// inertia after the fingers lift must never fire it again; `ScrollGesture` holds
+    /// that rule, the same one the menu bar reads its swipes through.
+    private var scroll = ScrollGesture()
 
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 {
@@ -40,31 +41,21 @@ final class IslandPanel: NSPanel {
     /// same physical direction, whatever the natural scrolling setting does to the
     /// raw deltas: swipe up dismisses, swipe down opens the list.
     override func scrollWheel(with event: NSEvent) {
-        let now = Date.now
-        if event.phase == .began {
-            accumulatedScroll = 0
-            gestureConsumed = false
-        }
-        if now.timeIntervalSince(lastScroll) > 0.35 {
-            accumulatedScroll = 0
-            gestureConsumed = false
-        }
-        lastScroll = now
-        // Inertia keeps arriving after the fingers lift, and one real swipe sends
-        // dozens of events. The action must fire once per gesture, not per event.
-        if event.momentumPhase != [] || gestureConsumed {
-            super.scrollWheel(with: event)
-            return
-        }
-        let delta = IslandSwipe.fingerDelta(event.scrollingDeltaY, inverted: event.isDirectionInvertedFromDevice)
-        accumulatedScroll += delta
-        if let action = IslandSwipe.action(accumulated: accumulatedScroll) {
-            accumulatedScroll = 0
-            gestureConsumed = true
-            switch action {
-            case .dismiss: onScrollClose?()
-            case .expand: onScrollExpand?()
-            }
+        let travel = IslandSwipe.wheelTravel(
+            event.scrollingDeltaY,
+            inverted: event.isDirectionInvertedFromDevice,
+            precise: event.hasPreciseScrollingDeltas
+        )
+        let action = scroll.feed(
+            delta: travel,
+            at: event.timestamp,
+            began: event.phase == .began,
+            momentum: event.momentumPhase != []
+        )
+        switch action {
+        case .dismiss: onScrollClose?()
+        case .expand: onScrollExpand?()
+        case nil: break
         }
         super.scrollWheel(with: event)
     }
@@ -81,7 +72,7 @@ final class IslandHostingView: NSHostingView<IslandView> {
     var isExpanded: () -> Bool = { false }
     var onPillClick: (Int) -> Void = { _ in }
 
-    private let logger = Logger(subsystem: "com.goran.ImperatorIsland", category: "hit")
+    private let logger = Logger(subsystem: AppIdentity.bundleIdentifier, category: "hit")
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
@@ -227,8 +218,13 @@ final class IslandController {
     private let content: IslandContentView
     private let model: IslandModel
     private let displaySeconds: () -> Int
-    private var outsideMonitor: Any?
-    private var localMonitor: Any?
+    /// Every event monitor the island uses, alive only while the island is on screen. A
+    /// global monitor wakes the app for each matching event anywhere on the Mac, and the
+    /// mouse moves constantly, so nothing here may outlive the island.
+    private lazy var monitors = MonitorScope(
+        install: { [unowned self] in self.makeMonitors() },
+        remove: { NSEvent.removeMonitor($0) }
+    )
     private var closing = false
     private var closeTask: Task<Void, Never>?
     private var collapseTask: Task<Void, Never>?
@@ -241,11 +237,9 @@ final class IslandController {
     /// panel to hold the list while its content shrinks.
     private var lastExpandedHeight: CGFloat?
     private var contentHeight: CGFloat = 0
-    private let logger = Logger(subsystem: "com.goran.ImperatorIsland", category: "island")
-    private let hitLogger = Logger(subsystem: "com.goran.ImperatorIsland", category: "hit")
-    private var pointerMonitors: [Any] = []
+    private let logger = Logger(subsystem: AppIdentity.bundleIdentifier, category: "island")
+    private let hitLogger = Logger(subsystem: AppIdentity.bundleIdentifier, category: "hit")
     private var pointerTimer: Timer?
-    private var clickLogMonitor: Any?
     /// When the current countdown would end, and what is left of it while the pointer
     /// rests on the form. Hovering pauses the countdown so a click has time to land.
     private var countdownDeadline: Date?
@@ -361,6 +355,87 @@ final class IslandController {
         configure()
     }
 
+    /// The blurred ground behind the open list, from the bottom of the menu bar to the
+    /// bottom of the island window. The island window hangs `IslandMetrics.topMargin` below
+    /// the menu bar and cannot draw outside itself, so the blur is a window of its own,
+    /// one surface and not two stacked ones.
+    private lazy var topBlur: NSPanel = makeBlurPanel(veil: true)
+
+    private func makeBlurPanel(veil: Bool) -> NSPanel {
+        let strip = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 10, height: IslandMetrics.topMargin),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        strip.isOpaque = false
+        strip.backgroundColor = .clear
+        strip.hasShadow = false
+        strip.ignoresMouseEvents = true
+        strip.isReleasedWhenClosed = false
+        strip.hidesOnDeactivate = false
+        strip.animationBehavior = .none
+        // Under the menu bar's own contents (level 24) so the icons and menu titles stay
+        // sharp on top of it, and over every ordinary window so it has something to blur.
+        strip.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue - 1)
+        strip.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        strip.contentView = NSHostingView(rootView: TopBlurStrip(veil: veil))
+        return strip
+    }
+
+    /// Shows the strip above the island window while the list is open, and hides it
+    /// otherwise. Called wherever the window's frame or the form changes.
+    private func syncTopBlur() {
+        guard panel.isVisible, model.phase == .expanded, !closing else {
+            fadeTopBlur(in: false)
+            return
+        }
+        let frame = panel.frame
+        // From the bottom of the menu bar down to the bottom of the island window. The
+        // bar cuts a blur off hard, so the blur fades out before it gets there.
+        let barBottom = currentScreen.map { $0.frame.maxY - max($0.safeAreaInsets.top, NSStatusBar.system.thickness) }
+            ?? (frame.maxY + IslandMetrics.topMargin)
+        let blurFrame = NSRect(x: frame.minX, y: frame.minY, width: frame.width, height: max(frame.height, barBottom - frame.minY))
+        for blur in blurPanels { blur.setFrame(blurFrame, display: true) }
+        fadeTopBlur(in: true)
+    }
+
+    /// Fades the blur in or out over the island's own 0.30 s, so it leaves with the pills
+    /// and not a beat after them. A window cannot be half ordered out, so the fade is on
+    /// its alpha and the window only leaves the screen once the fade has finished.
+    private func fadeTopBlur(in visible: Bool) {
+        if topBlurTargetVisible == visible { return }
+        topBlurTargetVisible = visible
+        if visible {
+            if !topBlur.isVisible {
+                for blur in blurPanels {
+                    blur.alphaValue = 0
+                    blur.orderFront(nil)
+                }
+            }
+        } else if !topBlur.isVisible {
+            return
+        }
+        let target: CGFloat = visible ? 1 : 0
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = IslandMotion.duration
+            // The curve and length every other part of the island moves on, so the blur
+            // arrives and leaves in step with the pills.
+            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1.0, 0.30, 1.0)
+            context.allowsImplicitAnimation = true
+            for blur in blurPanels { blur.alphaValue = target }
+        } completionHandler: { [weak self] in
+            // AppKit runs the completion on the main thread.
+            MainActor.assumeIsolated {
+                guard let self, !self.topBlurTargetVisible else { return }
+                for blur in self.blurPanels { blur.orderOut(nil) }
+            }
+        }
+    }
+
+    private var topBlurTargetVisible = false
+    private var blurPanels: [NSPanel] { [topBlur] }
+
     private func configure() {
         panel.isFloatingPanel = true
         // One step above the menu level. `.statusBar` sits under `.popUpMenu`, and the
@@ -392,7 +467,6 @@ final class IslandController {
             }
         )
         content.handleHitShape(isExpanded: { [weak model] in model?.phase == .expanded })
-        installPointerMonitors()
 
         panel.onEscape = { [weak self] in
             guard let self else { return }
@@ -423,29 +497,6 @@ final class IslandController {
             self.model.toggleDetail(for: row)
         }
         hidePanel()
-
-        // A click anywhere else closes the notification, the way a banner is
-        // dismissed. It never opens the app: that is the island's own click.
-        outsideMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            Task { @MainActor in
-                // The history list has no item of its own, so the open list counts too.
-                guard let self, self.model.item != nil || self.model.phase == .expanded else { return }
-                if self.panel.frame.contains(NSEvent.mouseLocation) { return }
-                self.logger.info("dismiss: click outside the island")
-                self.dismissIsland()
-            }
-        }
-
-        // The global monitor never sees a click that lands in one of our own windows,
-        // so a click in the settings window or on a transparent part of the panel needs
-        // this one. Both are installed once, at init, and never per opening.
-        localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] event in
-            guard let self, self.model.item != nil || self.model.phase == .expanded else { return event }
-            if event.window === self.panel { return event }
-            self.logger.info("dismiss: click in another of our windows")
-            self.dismissIsland()
-            return event
-        }
     }
 
     /// The only path that takes the panel off screen. The flag must never survive the
@@ -462,15 +513,13 @@ final class IslandController {
         hoverScale = 1
         entryEndsAt = nil
         panel.ignoresMouseEvents = false
+        topBlurTargetVisible = false
+        for blur in blurPanels { blur.orderOut(nil) }
         panel.orderOut(nil)
         // The layer must not keep the exit state while the panel is down: a later show
         // that forgot to set its own start frame would then draw an invisible island.
         // This runs after the panel is off screen, so the reset is never drawn.
         content.setPresented(scale: 1, opacity: 1)
-    }
-
-    private var activeMonitorCount: Int {
-        (outsideMonitor == nil ? 0 : 1) + (localMonitor == nil ? 0 : 1)
     }
 
     func reactToModel() {
@@ -550,7 +599,7 @@ final class IslandController {
             )
             slidePanel(toY: restY, duration: IslandMotion.pillInDuration)
             model.presentScale = 1
-            logger.info("island shown, monitors \(self.activeMonitorCount)")
+            logger.info("island shown, monitors \(self.monitors.count)")
             return
         }
 
@@ -567,6 +616,7 @@ final class IslandController {
         // dragged in from one edge.
         model.contentWidth = desiredWidth
         scheduleSnap(width: desiredWidth, height: desiredHeight)
+        syncTopBlur()
     }
 
     /// The scale that draws the island `IslandMotion.entryStartWidth` points wide, used
@@ -624,7 +674,7 @@ final class IslandController {
         hoverBudget = hoverPauseLimit
         // The entry takes 0.30 s. Counting from the moment the pill appears would shave
         // that off the hold, so the clock starts once it has finished expanding.
-        let hold = TimeInterval(min(5, max(1, displaySeconds())))
+        let hold = TimeInterval(AppSettings.clamp(displaySeconds()))
         startCountdown(hold + IslandMotion.pillInDuration, reason: "display time \(Int(hold)) s")
     }
 
@@ -726,6 +776,7 @@ final class IslandController {
     private func beginClose(dismissing: Bool = false) {
         guard panel.isVisible, !closing else { return }
         closing = true
+        fadeTopBlur(in: false)
         scheduledItemID = nil
         scheduledExpanded = false
         cancelCollapse()
@@ -808,39 +859,46 @@ final class IslandController {
 
     // MARK: - Pointer and hit shape
 
-    /// Monitors that follow the pointer outside the app. Mouse movement needs no
-    /// accessibility grant, which is why the shape test is driven by these and a timer
-    /// rather than by tracking areas inside the panel.
-    private func installPointerMonitors() {
-        guard pointerMonitors.isEmpty else { return }
-        let masks: [NSEvent.EventTypeMask] = [.mouseMoved, .leftMouseDragged]
-        for mask in masks {
-            if let monitor = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] _ in
-                Task { @MainActor in self?.updatePointerHit() }
-            }) {
-                pointerMonitors.append(monitor)
-            }
-        }
-        // Every click in our own app is already covered, but a click that the panel
-        // passes through lands in another app and is invisible to a local monitor. This
-        // global one says so, which is the difference between a missed click and a click
-        // the island never saw.
-        if let monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown], handler: { [weak self] _ in
-            Task { @MainActor in
-                guard let self, self.panel.isVisible, self.model.item != nil else { return }
-                let point = NSEvent.mouseLocation
-                guard self.panel.frame.contains(point) else { return }
-                self.hitLogger.notice(
-                    "click passed through: \(Int(point.x)),\(Int(point.y)) reached \(self.panel.ignoresMouseEvents ? "the app behind" : "the panel", privacy: .public)"
-                )
-            }
-        }) {
-            pointerMonitors.append(monitor)
+    /// The island's event monitors, installed when it comes on screen and removed when it
+    /// leaves. Every handler runs on the main thread, which is where AppKit delivers
+    /// monitor events, so none of them hops through a task per event.
+    private func makeMonitors() -> [Any] {
+        var made: [Any?] = []
+
+        // Mouse movement needs no accessibility grant, which is why the shape test is
+        // driven by these and a timer rather than by tracking areas inside the panel.
+        for mask in [NSEvent.EventTypeMask.mouseMoved, .leftMouseDragged] {
+            made.append(NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] _ in
+                self?.updatePointerHit()
+            })
         }
 
-        // Every mouse down in our own app, with where it landed and which form was up.
-        // This is the only place the gate can read the decision from.
-        clickLogMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] event in
+        // A click anywhere else closes the notification, the way a banner is dismissed.
+        // It never opens the app: that is the island's own click.
+        made.append(NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            guard let self, self.model.item != nil || self.model.phase == .expanded else { return }
+            if self.panel.frame.contains(NSEvent.mouseLocation) { return }
+            self.logger.info("dismiss: click outside the island")
+            self.dismissIsland()
+        })
+
+        // A click the panel passes through lands in another app and is invisible to a
+        // local monitor. This one says so, which is the difference between a missed click
+        // and a click the island never saw.
+        made.append(NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] _ in
+            guard let self, self.panel.isVisible, self.model.item != nil else { return }
+            let point = NSEvent.mouseLocation
+            guard self.panel.frame.contains(point) else { return }
+            self.hitLogger.notice(
+                "click passed through: \(Int(point.x)),\(Int(point.y)) reached \(self.panel.ignoresMouseEvents ? "the app behind" : "the panel", privacy: .public)"
+            )
+        })
+
+        // The global monitors never see a click that lands in one of our own windows, so a
+        // click in the settings window or on a transparent part of the panel needs this
+        // one. It also logs every mouse down in our own app, with where it landed and
+        // which form was up: the only place the gate can read the decision from.
+        made.append(NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] event in
             guard let self else { return event }
             let point = NSEvent.mouseLocation
             let expanded = self.model.phase == .expanded
@@ -848,23 +906,33 @@ final class IslandController {
             self.hitLogger.info(
                 "mouseDown \(Int(point.x)),\(Int(point.y)) form \(expanded ? "list" : "pill", privacy: .public) \(inside ? "inside" : "outside", privacy: .public)"
             )
+            guard self.model.item != nil || self.model.phase == .expanded, event.window !== self.panel else {
+                return event
+            }
+            self.logger.info("dismiss: click in another of our windows")
+            self.dismissIsland()
             return event
-        }
+        })
+
+        return made.compactMap { $0 }
     }
 
     private func startPointerTracking() {
+        monitors.activate()
         guard pointerTimer == nil else { return }
         let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.updatePointerHit() }
+            // A timer on the main run loop fires on the main thread.
+            MainActor.assumeIsolated { self?.updatePointerHit() }
         }
         timer.tolerance = 1.0 / 120.0
         RunLoop.main.add(timer, forMode: .common)
         pointerTimer = timer
         updatePointerHit()
-        hitLogger.info("pointer tracking on, monitors \(self.pointerMonitors.count + 1)")
+        hitLogger.info("pointer tracking on, monitors \(self.monitors.count)")
     }
 
     private func stopPointerTracking() {
+        monitors.deactivate()
         guard pointerTimer != nil else { return }
         pointerTimer?.invalidate()
         pointerTimer = nil
@@ -943,6 +1011,7 @@ final class IslandController {
         // by the narrower window. Forcing the layout here keeps every drawn frame the
         // same width as the content it shows.
         panel.contentView?.layoutSubtreeIfNeeded()
+        syncTopBlur()
     }
 
     /// Where the top of the window sits at rest: under the menu bar, `topMargin` below
@@ -985,6 +1054,7 @@ final class IslandController {
     private func movePanel(toY y: CGFloat) {
         guard abs(panel.frame.origin.y - y) > 0.01 else { return }
         panel.setFrameOrigin(NSPoint(x: panel.frame.origin.x, y: y))
+        syncTopBlur()
     }
 
     /// True when the list has more rows than fit. A scroll gesture then belongs to the

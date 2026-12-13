@@ -15,12 +15,16 @@ final class AppSettings {
 
     static let allowedSeconds = 1...5
 
+    static func clamp(_ seconds: Int) -> Int {
+        min(allowedSeconds.upperBound, max(allowedSeconds.lowerBound, seconds))
+    }
+
     /// How long the notification stays on screen before the island collapses.
     /// Clamped to `allowedSeconds`; macOS gives no such control, this app does.
     var displaySeconds: Int {
         get { seconds }
         set {
-            let clamped = min(Self.allowedSeconds.upperBound, max(Self.allowedSeconds.lowerBound, newValue))
+            let clamped = Self.clamp(newValue)
             seconds = clamped
             defaults.set(clamped, forKey: Keys.displaySeconds)
         }
@@ -32,6 +36,6 @@ final class AppSettings {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         let storedSeconds = defaults.object(forKey: Keys.displaySeconds) as? Int
-        self.seconds = min(Self.allowedSeconds.upperBound, max(Self.allowedSeconds.lowerBound, storedSeconds ?? 3))
+        self.seconds = Self.clamp(storedSeconds ?? 3)
     }
 }

@@ -4,24 +4,14 @@ import IslandCore
 import Observation
 import SwiftUI
 
+/// The island's state as the views and the controller read it. The rules for what shows
+/// next live in `IslandQueue`, where they are tested; this class mirrors its answers into
+/// observed properties and turns each change into the redraw it asks for.
 @Observable
 @MainActor
 final class IslandModel {
-    enum Phase {
-        case hidden
-        case collapsed
-        case expanded
-    }
-
-    struct Item: Identifiable, Equatable {
-        let id: Int64
-        var notification: IslandNotification
-        var appName: String
-
-        static func == (lhs: Item, rhs: Item) -> Bool {
-            lhs.id == rhs.id
-        }
-    }
+    typealias Phase = IslandQueue.Phase
+    typealias Item = IslandQueue.Entry
 
     /// What the Clear all button shows. The work itself lives outside the model, since
     /// it stops a system daemon; the model only carries the state the button draws.
@@ -31,7 +21,7 @@ final class IslandModel {
         case failed(String)
     }
 
-    var phase: Phase = .hidden
+    private(set) var phase: Phase = .hidden
     var clearState: ClearState = .idle
     /// Set by the controller from the screen the island is on, so the list never
     /// grows past half of it.
@@ -43,11 +33,11 @@ final class IslandModel {
     /// this animates, so the presentation is a compositor scale instead of a
     /// window resize per frame.
     var presentScale: CGFloat = 0
-    var item: Item?
-    var queued: [Item] = []
+    private(set) var item: Item?
+    private(set) var queued: [Item] = []
     /// The row opened inside the list, if any. One at a time: a second swipe on
     /// another row opens that one and closes the first.
-    var detailRowID: Int64?
+    private(set) var detailRowID: Int64?
     /// Starts at the panel's own starting width, so the first, offscreen layout is not
     /// a 300 pt wide tree inside a 208 pt window, drawn clipped until the first
     /// presentation sets the real width.
@@ -61,83 +51,39 @@ final class IslandModel {
     /// re-measure or restart its countdown for something it is not showing yet.
     var onQueueChange: (() -> Void)?
     var onOpen: ((Item) -> Void)?
-    var onClearAll: (() -> Void)?
-    /// What the island has already shown, newest first, so the menu bar gesture can
-    /// open it after the pill has gone. Bounded: a day of notifications is not a list.
-    private var history: [Item] = []
-    private static let historyLimit = 20
-    /// True while the list shows that history instead of live rows. Closing it must not
-    /// replay old entries as pills.
-    private var isHistoryList = false
+    /// The list's Clear all button. It asks; the app confirms and only then clears.
+    var onRequestClearAll: (() -> Void)?
+
+    /// The rules. Not observed itself: the views read the mirrored properties above, so
+    /// a change to the queue behind the pill does not redraw the pill.
+    @ObservationIgnored private var queue = IslandQueue()
     /// Only one click may be waiting to open an app.
-    private var pendingOpen: Task<Void, Never>?
-    private var clickState = PillClickState()
+    @ObservationIgnored private var pendingOpen: Task<Void, Never>?
+    @ObservationIgnored private var clickState = PillClickState()
 
     func present(_ notification: IslandNotification, appName: String) {
-        let newItem = Item(id: notification.id, notification: notification, appName: appName)
-        if item != nil {
-            // One at a time. A burst of notifications queues up and each gets the
-            // full display time, which is what a stack of banners does too.
-            queued = QueueTrim.keepNewest(queued + [newItem])
-            onQueueChange?()
-            return
-        }
-        item = newItem
-        phase = .collapsed
-        onChange?()
+        apply(queue.present(Item(notification: notification, appName: appName)))
     }
 
     func expand() {
-        guard item != nil else { return }
-        phase = .expanded
-        onChange?()
+        apply(queue.expand())
     }
 
-    /// The menu bar's double click and swipe down. Opens the list whether the pill is on
-    /// screen, still waiting in the queue, or already gone: what the island has shown
-    /// is kept, newest first, so the gesture always has something to open. False only
-    /// when nothing has ever arrived, which leaves the menu to the caller.
-    @discardableResult
-    func showList() -> Bool {
-        if phase == .expanded { return true }
-        if item == nil, queued.isEmpty, !history.isEmpty {
-            // The list walks the history oldest first, the way the queue was read. The
-            // history itself stays: closing the list puts it back where it was, so the
-            // next double click has something to open.
-            queued = history.reversed()
-            isHistoryList = true
-        }
-        guard item != nil || !queued.isEmpty else {
-            // Nothing to list, and the list still opens. An empty island that says so
-            // is a better answer to the gesture than a menu that ignores it.
-            phase = .expanded
-            onChange?()
-            return true
-        }
-        if item == nil {
-            item = queued.removeFirst()
-            detailRowID = nil
-            onQueueChange?()
-        }
-        phase = .expanded
-        onChange?()
-        return true
+    /// The menu bar's double click, scroll and swipe down. Opens the list whether the
+    /// pill is on screen, still waiting in the queue, or already gone; with nothing at
+    /// all it opens the empty list, which says so.
+    func showList() {
+        apply(queue.showList())
     }
 
     /// Back from the list to the pill, with the item still showing. The counterpart to
     /// `expand`, and the shrinking half of the morph.
     func collapse() {
-        guard item != nil, phase == .expanded else { return }
-        if isHistoryList {
-            historyListClosed()
-            return
-        }
-        phase = .collapsed
-        detailRowID = nil
-        onChange?()
+        apply(queue.collapse())
     }
 
-    /// The queue as the list draws it: what is showing, then what waits.
+    /// The queue as the list draws it: what is showing, then what waits. Built from the
+    /// observed mirrors, so a view that reads it redraws when either changes.
     var rows: [Item] {
         var all: [Item] = []
         if let item { all.append(item) }
@@ -176,13 +122,7 @@ final class IslandModel {
     /// A swipe down on an opened list. The row under the pointer opens or closes; a
     /// gesture outside the rows closes whatever was open.
     func toggleDetail(for id: Int64?) {
-        guard phase == .expanded else { return }
-        if let id, rows.contains(where: { $0.id == id }) {
-            detailRowID = detailRowID == id ? nil : id
-        } else {
-            detailRowID = nil
-        }
-        onChange?()
+        apply(queue.toggleDetail(for: id))
     }
 
     /// A click on the pill. The rule lives in `PillClickState`; the model only owns the
@@ -227,35 +167,7 @@ final class IslandModel {
     func dismiss() {
         guard item != nil || phase == .expanded else { return }
         cancelPendingOpen()
-        if isHistoryList {
-            historyListClosed()
-            return
-        }
-        if let item { remember(item) }
-        item = nil
-        detailRowID = nil
-        phase = .hidden
-        onChange?()
-    }
-
-    /// The old entries were already seen. Closing their list drops them instead of
-    /// letting them come back one pill at a time.
-    private func historyListClosed() {
-        isHistoryList = false
-        queued.removeAll()
-        item = nil
-        detailRowID = nil
-        phase = .hidden
-        onQueueChange?()
-        onChange?()
-    }
-
-    private func remember(_ item: Item) {
-        history.removeAll { $0.id == item.id }
-        history.insert(item, at: 0)
-        if history.count > Self.historyLimit {
-            history.removeLast(history.count - Self.historyLimit)
-        }
+        apply(queue.dismiss())
     }
 
     /// A click on the pill, or the Open app button in the preview.
@@ -265,11 +177,14 @@ final class IslandModel {
     }
 
     /// Record ids the island is showing or holding. The reader checks these against
-    /// the store after every read.
+    /// the store after every read; made up ids are never among them.
     var activeRecordIDs: [Int64] {
-        var ids = queued.map(\.id)
-        if let item { ids.append(item.id) }
-        return ids
+        queue.trackedRecordIDs
+    }
+
+    /// What the menu bar badge counts: notifications waiting that nobody has seen.
+    var pendingCount: Int {
+        queue.pendingCount
     }
 
     /// Every entry from an app that just came to the front. This is the rule the whole
@@ -277,25 +192,11 @@ final class IslandModel {
     /// means you have seen it.
     @discardableResult
     func removeAll(bundleIdentifier: String) -> Bool {
-        let before = queued.count
-        queued.removeAll {
+        let change = queue.remove {
             BundleMatch.matches(activated: bundleIdentifier, bundleIdentifier: $0.notification.bundleIdentifier)
         }
-        history.removeAll {
-            BundleMatch.matches(activated: bundleIdentifier, bundleIdentifier: $0.notification.bundleIdentifier)
-        }
-        var removedCurrent = false
-        if let item,
-           BundleMatch.matches(activated: bundleIdentifier, bundleIdentifier: item.notification.bundleIdentifier) {
-            if !isHistoryList { remember(item) }
-            self.item = nil
-            phase = .hidden
-            removedCurrent = true
-        }
-        guard queued.count != before || removedCurrent else { return false }
-        onQueueChange?()
-        onChange?()
-        return true
+        apply(change)
+        return !change.isEmpty
     }
 
     /// Entries whose row is gone from the store, which is what clearing the banner in
@@ -303,40 +204,25 @@ final class IslandModel {
     @discardableResult
     func removeQueued(recordIDs: Set<Int64>) -> Bool {
         guard !recordIDs.isEmpty else { return false }
-        let before = queued.count
-        queued = QueueTrim.removing(recordIDs: recordIDs, from: queued, id: \.id)
-        history.removeAll { recordIDs.contains($0.id) }
-        var removedCurrent = false
-        if let item, recordIDs.contains(item.id) {
-            // The row left the store, which is what a sender withdrawing it does. It
-            // was on screen, so it belongs in the history the menu bar gesture opens.
-            if !isHistoryList { remember(item) }
-            self.item = nil
-            phase = .hidden
-            removedCurrent = true
-        }
-        guard queued.count != before || removedCurrent else { return false }
-        onQueueChange?()
-        onChange?()
-        return true
+        let change = queue.remove { recordIDs.contains($0.id) }
+        apply(change)
+        return !change.isEmpty
     }
 
-    /// Clear all: the queue goes at once and the notification centre follows. One entry
-    /// point, taken by both the button in the list and the one in the menu, so neither
-    /// can ever clear half of it.
+    /// The list's Clear all button. Never clears by itself: the app asks first.
     func requestClearAll() {
-        guard clearState != .clearing else { return }
+        onRequestClearAll?()
+    }
+
+    /// Clear all, after the user confirmed it: the queue goes at once and the
+    /// notification centre follows. False while a clear is already running.
+    @discardableResult
+    func clearAll() -> Bool {
+        guard clearState != .clearing else { return false }
         clearState = .clearing
         cancelPendingOpen()
-        queued.removeAll()
-        history.removeAll()
-        isHistoryList = false
-        item = nil
-        detailRowID = nil
-        phase = .hidden
-        onQueueChange?()
-        onChange?()
-        onClearAll?()
+        apply(queue.clearAll())
+        return true
     }
 
     func finishClear(_ state: ClearState) {
@@ -344,13 +230,20 @@ final class IslandModel {
     }
 
     /// Pops the next waiting item once the island has closed. No-op when something
-    /// newer already took the screen or the queue ran dry.
+    /// newer already took the screen, a history list is open, or the queue ran dry.
     func presentNext() {
-        guard item == nil, !queued.isEmpty else { return }
-        item = queued.removeFirst()
-        detailRowID = nil
-        phase = .collapsed
-        onQueueChange?()
-        onChange?()
+        apply(queue.presentNext())
+    }
+
+    /// Mirrors the queue into the observed properties, writing only what changed so a
+    /// view that reads one of them is not redrawn for another, then asks for the redraws
+    /// the change named: the queue first, then the island.
+    private func apply(_ change: IslandQueue.Change) {
+        if phase != queue.phase { phase = queue.phase }
+        if item != queue.current { item = queue.current }
+        if queued != queue.queued { queued = queue.queued }
+        if detailRowID != queue.detailRowID { detailRowID = queue.detailRowID }
+        if change.contains(.queue) { onQueueChange?() }
+        if change.contains(.showing) { onChange?() }
     }
 }

@@ -9,7 +9,10 @@ import os
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var state: NotificationWatcher.State = .starting
-    var queuedCount = 0
+    /// Notifications waiting that nobody has seen, for the menu bar badge.
+    var pendingCount = 0
+    /// True while the menu shows the Clear all question.
+    var isConfirmingClearAll = false
 
     let settings = AppSettings.shared
 
@@ -20,12 +23,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settingsWindow: NSWindow?
     private var lastIngest: (key: String, date: Date)?
     private var activationToken: NSObjectProtocol?
+    private var lastSyntheticID: Int64 = 0
     /// Published to the reader, which checks these ids against the store after every
     /// read so a row cleared in Notification Center leaves the queue.
     private let trackedIDs = RecordIDBox()
     /// Why a notification did or did not reach the panel. The only way to tell a
     /// silent island from a missed one after the fact.
-    private let logger = Logger(subsystem: "com.goran.ImperatorIsland", category: "island")
+    private let logger = Logger(subsystem: AppIdentity.bundleIdentifier, category: "island")
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // The Imperator look: dark always, the red accent instead of the system blue,
+        // and the product name in Activity Monitor and the logs.
+        NSApp.appearance = NSAppearance(named: .darkAqua)
+        UserDefaults.standard.set(0, forKey: "AppleAccentColor")
+        ProcessInfo.processInfo.setValue(AppIdentity.name, forKey: "processName")
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -36,12 +48,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         model.onChange = { [weak self, weak island] in
             island?.reactToModel()
-            self?.queuedCount = self?.model?.queued.count ?? 0
-            self?.trackedIDs.set(self?.model?.activeRecordIDs ?? [])
+            self?.queueChanged()
         }
         model.onQueueChange = { [weak self] in
-            self?.queuedCount = self?.model?.queued.count ?? 0
-            self?.trackedIDs.set(self?.model?.activeRecordIDs ?? [])
+            self?.queueChanged()
         }
         model.onOpen = { [weak self] item in
             guard let self else { return }
@@ -51,24 +61,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // gone the moment it is clicked, not a moment later when the app is up.
             self.model?.removeAll(bundleIdentifier: bundleIdentifier)
         }
-        model.onClearAll = { [weak self] in
-            guard let self else { return }
-            Task { @MainActor in
-                let outcome = await NotificationCenterClearer().clear()
-                switch outcome {
-                case .cleared(let rowsLeft):
-                    // Only an empty store is a success. Rows left over are reported,
-                    // never rounded up to "done".
-                    self.model?.finishClear(
-                        rowsLeft == 0 ? .idle : .failed("\(rowsLeft) notifications are still in the store")
-                    )
-                case .failed(let reason):
-                    self.model?.finishClear(.failed(reason))
-                }
-                // The store was emptied or replaced underneath the reader, so the
-                // cursor has to follow it down or Clear all becomes a silence.
-                self.watcher.resyncCursor()
-            }
+        model.onRequestClearAll = { [weak self] in
+            self?.askToClearAll()
         }
         self.model = model
         self.island = island
@@ -76,29 +70,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItemController = StatusItemController(app: self)
         observeAppActivations()
         startWatcher()
-        if CommandLine.arguments.contains("--probe-overlap") {
+        UpdateChecker.shared.start()
+        runProbes(model: model)
+    }
+
+    private func queueChanged() {
+        pendingCount = model?.pendingCount ?? 0
+        trackedIDs.set(model?.activeRecordIDs ?? [])
+    }
+
+    // MARK: - Probes
+
+    /// Developer runs that drive the island without a mouse and exit. Each one names its
+    /// flag; none of them runs in a normal launch.
+    private func runProbes(model: IslandModel) {
+        let arguments = CommandLine.arguments
+        if arguments.contains("--probe-overlap") {
             openSettings()
-            let newest: Int64
-            if case .found(let store) = NotificationDatabase.resolve(), let id = try? store.maxRecordID() {
-                newest = id
-            } else {
-                newest = -1
-            }
-            let probe = IslandNotification(
-                id: newest,
-                bundleIdentifier: "com.apple.mail",
-                title: "Overlap probe",
-                subtitle: "",
-                body: "Settings window is open behind this pill",
-                deliveredAt: .now
+            model.present(
+                probeNotification(title: "Overlap probe", body: "Settings window is open behind this pill"),
+                appName: "Mail"
             )
-            model.present(probe, appName: "Mail")
-            Task { @MainActor in
-                try? await Task.sleep(for: .seconds(14))
-                exit(0)
-            }
+            exitAfter(seconds: 14)
         }
-        if CommandLine.arguments.contains("--probe-list") {
+        if arguments.contains("--probe-list") {
             // Lets the reader ingest whatever is really in the store, then opens the list
             // without a click, so the capsules and the height limit can be photographed.
             Task { @MainActor in
@@ -116,9 +111,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 exit(0)
             }
         }
-        if CommandLine.arguments.contains("--probe-clear") {
-            // The button's own path, without the click: queue empties, the store is
-            // cleared, and the answer is logged rather than drawn in a button.
+        if arguments.contains("--probe-clear") {
+            // Clears the real Notification Center, without the confirmation: the flag
+            // is the confirmation. The answer is logged rather than drawn in a button.
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(12))
                 self.logger.info("probe clear: rows \(self.model?.rows.count ?? -1, privacy: .public)")
@@ -127,31 +122,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 exit(0)
             }
         }
-        if CommandLine.arguments.contains("--probe-detail") {
-            let newest: Int64
-            if case .found(let store) = NotificationDatabase.resolve(), let id = try? store.maxRecordID() {
-                newest = id
-            } else {
-                newest = -1
-            }
-            let probe = IslandNotification(
-                id: newest,
-                bundleIdentifier: "com.apple.mail",
-                title: "Bounce finished",
-                subtitle: "Bounce",
-                body: "Song: Imperator Theme. Bounce to /Users/goran/Music/imperator-theme-bounce-final.wav",
-                deliveredAt: .now
+        if arguments.contains("--probe-detail") {
+            model.present(
+                probeNotification(
+                    title: "Bounce finished",
+                    subtitle: "Bounce",
+                    body: "Song: Imperator Theme. Bounce to /Users/goran/Music/imperator-theme-bounce-final.wav"
+                ),
+                appName: "Mail"
             )
-            let second = IslandNotification(
-                id: newest > 0 ? newest - 1 : newest,
-                bundleIdentifier: "com.apple.Safari",
-                title: "Build finished",
-                subtitle: "",
-                body: "Twelve tests passed",
-                deliveredAt: .now
+            model.present(
+                probeNotification(bundleIdentifier: "com.apple.Safari", title: "Build finished", body: "Twelve tests passed"),
+                appName: "Safari"
             )
-            model.present(probe, appName: "Mail")
-            model.present(second, appName: "Safari")
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(1.2))
                 self.model?.expand()
@@ -161,15 +144,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 exit(0)
             }
         }
-        if CommandLine.arguments.contains("--probe-morph") {
+        if arguments.contains("--probe-confirm") {
+            // Opens the Clear all question the way the list's button does, holds it for a
+            // screenshot, then answers Cancel by quitting. Nothing is cleared.
+            model.present(probeNotification(title: "Confirm probe", body: "The list asks before it clears"), appName: "Mail")
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1.5))
+                self.model?.expand()
+                try? await Task.sleep(for: .seconds(1.0))
+                self.model?.requestClearAll()
+                try? await Task.sleep(for: .seconds(1.0))
+                let sheet = NSApp.windows.contains { $0.isVisible && $0.isSheet }
+                self.logger.notice("probe confirm: asking \(self.isConfirmingClearAll, privacy: .public), sheet on screen \(sheet, privacy: .public)")
+                print("probe confirm: asking \(self.isConfirmingClearAll) sheet \(sheet)")
+                try? await Task.sleep(for: .seconds(6))
+                exit(0)
+            }
+        }
+        if arguments.contains("--probe-morph") {
             runMorphProbe()
         }
-        if CommandLine.arguments.contains("--probe-store") {
+        if arguments.contains("--probe-store") {
             let rows: String
             switch NotificationDatabase.resolve() {
             case .found(let store):
-                let schema = ((try? store.schemaSummary()) ?? []).map { "\($0.table)=\($0.rows)" }.joined(separator: " ")
-                rows = "\(store.databaseURL.path) count \((try? store.recordCount()) ?? -1) newest \((try? store.maxRecordID()) ?? -1) tables [\(schema)]"
+                rows = (try? store.withSnapshot { snapshot in
+                    let schema = try snapshot.schemaSummary().map { "\($0.table)=\($0.rows)" }.joined(separator: " ")
+                    return "\(store.databaseURL.path) count \(try snapshot.recordCount()) newest \(try snapshot.maxRecordID()) tables [\(schema)]"
+                }) ?? "\(store.databaseURL.path) unreadable"
             case .permissionDenied(let path):
                 rows = "permission denied at \(path)"
             case .missing:
@@ -180,27 +182,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// A notification the app makes up, with a fresh negative id. No store row carries
+    /// a negative id, so the reader never checks it against the store and never removes
+    /// it, and a fresh one per call keeps the island's per id measurements apart.
+    private func probeNotification(
+        bundleIdentifier: String = "com.apple.mail",
+        title: String,
+        subtitle: String = "",
+        body: String
+    ) -> IslandNotification {
+        IslandNotification(
+            id: syntheticID(),
+            bundleIdentifier: bundleIdentifier,
+            title: title,
+            subtitle: subtitle,
+            body: body,
+            deliveredAt: .now
+        )
+    }
+
+    private func syntheticID() -> Int64 {
+        let fromClock = Int64(Date.now.timeIntervalSince1970 * -1000)
+        lastSyntheticID = min(fromClock, lastSyntheticID - 1)
+        return lastSyntheticID
+    }
+
+    private func exitAfter(seconds: Double) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(seconds))
+            exit(0)
+        }
+    }
+
     /// Drives the morph without a mouse and prints the window size every 20 ms, so the
     /// union frame and the 0.30 s snap can be read from a terminal. Same path as a
     /// double click: `expand` and `collapse` are what the click calls.
     private func runMorphProbe() {
-        // A real record id: a made up one is not in the store, and the reader drops
-        // the row within a read, so the probe would measure a pill that never opened.
-        let newest: Int64
-        if case .found(let store) = NotificationDatabase.resolve(), let id = try? store.maxRecordID() {
-            newest = id
-        } else {
-            newest = -1
-        }
-        let first = IslandNotification(
-            id: newest,
-            bundleIdentifier: "com.apple.mail",
-            title: "Morph probe",
-            subtitle: "",
-            body: "First row",
-            deliveredAt: .now
-        )
-        model?.present(first, appName: "Mail")
+        model?.present(probeNotification(title: "Morph probe", body: "First row"), appName: "Mail")
 
         Task { @MainActor in
             let start = Date.now
@@ -235,6 +253,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             exit(0)
         }
     }
+
+    // MARK: - Lifecycle
 
     func applicationWillTerminate(_ notification: Notification) {
         watcher.stop()
@@ -292,13 +312,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         watcher.checkNow()
     }
 
-    /// The status item's double click. False when the queue is empty and there is no
-    /// list to show.
-    @discardableResult
-    func showNotificationList() -> Bool {
-        let shown = model?.showList() == true
-        logger.info("list requested: shown \(shown, privacy: .public), queued \(self.model?.queued.count ?? -1, privacy: .public)")
-        return shown
+    /// The menu bar's double click, scroll and swipe. The list always opens: with
+    /// nothing to show it is the empty list, which says so.
+    func showNotificationList() {
+        model?.showList()
+        logger.info("list requested: rows \(self.model?.rows.count ?? -1, privacy: .public)")
     }
 
     /// Scroll up in the menu bar. False when no list is open.
@@ -333,27 +351,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func testNotification() {
-        // A fresh negative id each time. The island caches its measurements per id,
-        // and a reused one would draw the second test at the first test's width.
-        let sample = IslandNotification(
-            id: Int64(Date.now.timeIntervalSince1970 * -1000),
-            // An app that exists on every Mac, so the test shows a real icon and a
-            // real name rather than the generic document slot.
-            bundleIdentifier: "com.apple.mail",
+        // An app that exists on every Mac, so the test shows a real icon and a real name
+        // rather than the generic document slot.
+        let sample = probeNotification(
             title: "Bounce finished",
-            subtitle: "",
-            body: "Song: Imperator Theme. Bounce to /Users/Shared/Bounces took 42 seconds.",
-            deliveredAt: .now
+            body: "Song: Imperator Theme. Bounce to /Users/Shared/Bounces took 42 seconds."
         )
         model?.present(sample, appName: AppIcons.name(for: sample.bundleIdentifier))
     }
 
-    /// Everything on screen goes away. The queue goes with it, so a burst does not
-    /// keep the island busy after the user asked for silence.
-    /// The menu's Clear all. Same single entry point as the list's button.
-    func clearAll() {
-        model?.requestClearAll()
+    // MARK: - Clear all
+
+    /// What the Clear all buttons draw while a clear runs or after one failed.
+    var clearState: IslandModel.ClearState {
+        model?.clearState ?? .idle
     }
+
+    /// Both Clear all buttons land here, and neither clears anything. The question is
+    /// asked in the menu, the way every Imperator app confirms a destructive action, so
+    /// the island's list closes first and the menu opens with the question in it.
+    func askToClearAll() {
+        guard clearState != .clearing else { return }
+        _ = island?.dismissOpenList()
+        statusItemController?.open()
+        isConfirmingClearAll = true
+    }
+
+    /// Clear all, confirmed. The queue empties at once and the notification centre
+    /// follows off the main thread; the buttons then say what the store says.
+    func clearAll() {
+        guard let model, model.clearAll() else { return }
+        Task { @MainActor in
+            let outcome = await NotificationCenterClearer.clear()
+            switch outcome {
+            case .cleared(let rowsLeft):
+                // Only an empty store is a success. Rows left over are reported, never
+                // rounded up to "done".
+                model.finishClear(
+                    rowsLeft == 0 ? .idle : .failed("\(rowsLeft) notifications are still in the store")
+                )
+            case .failed(let reason):
+                model.finishClear(.failed(reason))
+            }
+            // The store was emptied or replaced underneath the reader, so the cursor
+            // has to follow it down or Clear all becomes a silence.
+            self.watcher.resyncCursor()
+        }
+    }
+
+    // MARK: - Windows
 
     func openSettings() {
         if let window = settingsWindow {
@@ -368,7 +414,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             backing: .buffered,
             defer: false
         )
-        window.title = "Imperator Island"
+        window.title = AppIdentity.name
         window.contentView = NSHostingView(rootView: view)
         window.center()
         window.isReleasedWhenClosed = false

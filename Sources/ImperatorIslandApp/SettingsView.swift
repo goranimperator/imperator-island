@@ -43,11 +43,9 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    HStack(spacing: 6) {
-                        Text("Open at Login")
-                            .font(.system(size: 13))
-                        Spacer(minLength: 0)
+                    HStack {
                         LaunchAtLoginToggle()
+                        Spacer(minLength: 0)
                     }
                 }
 
@@ -79,6 +77,10 @@ struct SettingsView: View {
                     Button("Open Notifications settings") { app.openNotificationSettings() }
                 }
 
+                section("Updates") {
+                    UpdateRows()
+                }
+
                 section("Try it") {
                     HStack {
                         Button("Test notification") { app.testNotification() }
@@ -99,21 +101,5 @@ struct SettingsView: View {
                 .foregroundStyle(.secondary)
             content()
         }
-    }
-}
-
-struct LaunchAtLoginToggle: View {
-    @State private var isEnabled = LaunchAtLogin.isEnabled
-
-    var body: some View {
-        Toggle("", isOn: $isEnabled)
-            .toggleStyle(.switch)
-            .scaleEffect(0.55, anchor: .trailing)
-            .tint(AppColors.brand)
-            .labelsHidden()
-            .onChange(of: isEnabled) { _, newValue in
-                LaunchAtLogin.set(newValue)
-                isEnabled = LaunchAtLogin.isEnabled
-            }
     }
 }

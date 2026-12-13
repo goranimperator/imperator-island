@@ -1,0 +1,245 @@
+import AppKit
+import IslandCore
+import Observation
+import SwiftUI
+import UserNotifications
+
+/// Tells the user when a newer release is out.
+///
+/// Once a day, it asks GitHub for the latest published release of this repo and compares
+/// its tag with the running version. That one request is the app's only network traffic,
+/// and nothing goes with it but the app's name and version as the User-Agent GitHub
+/// requires. A newer version shows in Settings and as one macOS notification per version;
+/// clicking either opens the release page. Installing stays manual: this app is not
+/// notarized, so it does not replace itself.
+///
+/// The notification permission is asked for the first time there is an update to report,
+/// not at first launch. The switch in Settings turns the daily check off. GitHub answers
+/// 404 for a repo that has no release and for one that is private, and the check cannot
+/// tell them apart, so both read as "No release published yet".
+@MainActor
+@Observable
+final class UpdateChecker: NSObject {
+    static let shared = UpdateChecker()
+
+    struct Release: Equatable {
+        let version: String
+        let page: URL
+    }
+
+    enum Status: Equatable {
+        case idle
+        case checking
+        case upToDate
+        case noRelease
+        case failed
+        case available(Release)
+    }
+
+    private(set) var status: Status = .idle
+
+    /// The newer release, if there is one.
+    var available: Release? {
+        if case .available(let release) = status { return release }
+        return nil
+    }
+
+    // The three lines to change per app. `repoSlug` is the name GitHub uses, which can
+    // differ from the local directory: check it with
+    // `gh api repos/goranimperator/<slug> --jq .full_name`.
+    private static let repoSlug = "goranimperator/imperator-island"
+    private static let appName = AppIdentity.name
+    private static let userAgentName = "Imperator-Island"
+
+    static let enabledKey = "checkForUpdates"
+    private static let lastCheckKey = "lastUpdateCheck"
+    private static let notifiedKey = "notifiedUpdateVersion"
+    private static let interval: TimeInterval = 24 * 60 * 60
+    private static let latestURL = URL(string: "https://api.github.com/repos/\(repoSlug)/releases/latest")!
+
+    @ObservationIgnored private var timer: Timer?
+
+    /// On by default; read through `object(forKey:)` because `bool(forKey:)` reports an
+    /// unset key as false.
+    var isEnabled: Bool {
+        UserDefaults.standard.object(forKey: Self.enabledKey) as? Bool ?? true
+    }
+
+    static var currentVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+    }
+
+    func start() {
+        UNUserNotificationCenter.current().delegate = self
+        // An hourly tick that only checks once a day has passed, so a Mac that slept
+        // through the 24-hour mark still checks soon after it wakes, and a failed check
+        // is retried within the hour.
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: 60 * 60, repeats: true) { _ in
+            Task { @MainActor in UpdateChecker.shared.checkIfDue() }
+        }
+        checkIfDue()
+    }
+
+    func checkIfDue() {
+        guard isEnabled else { return }
+        let last = UserDefaults.standard.double(forKey: Self.lastCheckKey)
+        guard Date().timeIntervalSince1970 - last >= Self.interval else { return }
+        Task { await check() }
+    }
+
+    /// Checks now. Check Now in Settings calls this directly, which is an explicit
+    /// request and so runs even with the daily check switched off.
+    func check() async {
+        guard status != .checking else { return }
+        status = .checking
+
+        var request = URLRequest(url: Self.latestURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        request.setValue("\(Self.userAgentName)/\(Self.currentVersion)", forHTTPHeaderField: "User-Agent")
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let code = (response as? HTTPURLResponse)?.statusCode
+            guard code == 200 else {
+                if code == 404 {
+                    // A real answer, not a failure: it counts toward the daily interval.
+                    UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.lastCheckKey)
+                    status = .noRelease
+                } else {
+                    status = .failed
+                }
+                return
+            }
+            let latest = try JSONDecoder().decode(LatestRelease.self, from: data)
+            // Only a successful check counts toward the daily interval, so a failure is
+            // retried on the next hourly tick.
+            UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.lastCheckKey)
+
+            let version = latest.tagName.hasPrefix("v") ? String(latest.tagName.dropFirst()) : latest.tagName
+            guard ReleaseVersion.isNewer(version, than: Self.currentVersion) else {
+                status = .upToDate
+                return
+            }
+            let release = Release(version: version, page: latest.htmlURL)
+            status = .available(release)
+            await notifyOnce(release)
+        } catch {
+            status = .failed
+        }
+    }
+
+    /// Opens a release page, and only a GitHub page over HTTPS: the link comes from a
+    /// network response, and nothing else should be opened from it.
+    static func open(_ url: URL) {
+        guard url.scheme == "https", url.host == "github.com" else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    /// One notification per version, and the permission question only once there is
+    /// something to say.
+    private func notifyOnce(_ release: Release) async {
+        guard UserDefaults.standard.string(forKey: Self.notifiedKey) != release.version else { return }
+        let center = UNUserNotificationCenter.current()
+        let granted = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
+        guard granted else { return }
+
+        let content = UNMutableNotificationContent()
+        content.title = "\(Self.appName) \(release.version) is available"
+        content.body = "You have \(Self.currentVersion). Click to open the release page."
+        content.userInfo = ["url": release.page.absoluteString]
+        let request = UNNotificationRequest(identifier: "update-\(release.version)", content: content, trigger: nil)
+        try? await center.add(request)
+        UserDefaults.standard.set(release.version, forKey: Self.notifiedKey)
+    }
+}
+
+extension UpdateChecker: UNUserNotificationCenterDelegate {
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse
+    ) async {
+        guard let string = response.notification.request.content.userInfo["url"] as? String,
+              let url = URL(string: string) else { return }
+        await MainActor.run { UpdateChecker.open(url) }
+    }
+
+    /// Show the banner even when the app is frontmost.
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        [.banner, .sound]
+    }
+}
+
+/// The two fields of GitHub's "latest release" response the check uses.
+private nonisolated struct LatestRelease: Decodable {
+    let tagName: String
+    let htmlURL: URL
+
+    enum CodingKeys: String, CodingKey {
+        case tagName = "tag_name"
+        case htmlURL = "html_url"
+    }
+}
+
+/// The Settings rows for the update check: the switch, the last result with the running
+/// version, and Download and Check Now.
+struct UpdateRows: View {
+    @AppStorage(UpdateChecker.enabledKey) private var checkForUpdates = true
+    @State private var hovering = false
+
+    private var checker: UpdateChecker { .shared }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack {
+                Text("Check for updates")
+                    .font(.caption)
+                Spacer()
+                Toggle("", isOn: $checkForUpdates)
+                    .toggleStyle(.switch)
+                    .scaleEffect(0.55, anchor: .trailing)
+                    .tint(AppColors.brand)
+                    .labelsHidden()
+                    .onChange(of: checkForUpdates) { _, on in
+                        if on { checker.checkIfDue() }
+                    }
+            }
+            .opacity(hovering ? 1.0 : 0.45)
+            .animation(.easeOut(duration: 0.12), value: hovering)
+            .onHover { hovering = $0 }
+
+            HStack(spacing: 8) {
+                Text(status)
+                    .font(.caption)
+                    .foregroundStyle(checker.available == nil ? Color.secondary : AppColors.brand)
+                    .lineLimit(1)
+                Spacer()
+                if let available = checker.available {
+                    HoverButton(action: { UpdateChecker.open(available.page) }) {
+                        Text("Download").font(.caption)
+                    }
+                }
+                HoverButton(action: { Task { await checker.check() } }) {
+                    Text("Check Now").font(.caption)
+                }
+                .disabled(checker.status == .checking)
+            }
+        }
+    }
+
+    /// The last result, with the running version.
+    private var status: String {
+        let current = UpdateChecker.currentVersion
+        switch checker.status {
+        case .idle: return "Version \(current)"
+        case .checking: return "Checking\u{2026}"
+        case .upToDate: return "Up to date, version \(current)"
+        case .noRelease: return "No release published yet, version \(current)"
+        case .failed: return "Could not reach GitHub"
+        case .available(let release): return "Version \(release.version) is available"
+        }
+    }
+}

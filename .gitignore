@@ -2,8 +2,15 @@
 
 .build/
 build/
+dist/
 .swiftpm/
 DerivedData/
+*.app
+*.zip
+
+.claude/settings.local.json
+.unlazy/
+.unlazy-hook-state.json
 
 .freebuff/
 .cloud-attachments/

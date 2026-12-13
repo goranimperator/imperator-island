@@ -187,17 +187,9 @@ struct QueueList: View {
             VStack {
                 Spacer(minLength: 0)
                 ClearAllButton(state: model.clearState) {
-                    // The rows leave one by one and the island collapses once the last of
-                    // them is gone: the completion criteria waits for the animation to be
-                    // logically finished, not merely to have started.
-                    withAnimation(
-                        (reduceMotion ? IslandMotion.reduceMotion : IslandMotion.rowOut),
-                        completionCriteria: .logicallyComplete
-                    ) {
-                        model.requestClearAll()
-                    } completion: {
-                        // The island closes on its own once the last row is gone.
-                    }
+                    // Asks first. The list closes and the menu opens with the question,
+                    // and the rows go only once the answer is yes.
+                    model.requestClearAll()
                 }
                 .frame(maxWidth: 160)
                 .padding(.bottom, 6)
@@ -215,12 +207,10 @@ struct QueueList: View {
     /// cover the button, which floats over it.
     private var edgeFade: some View {
         VStack(spacing: 0) {
-            LinearGradient(
-                colors: [Color.black.opacity(0), Color.black],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .frame(height: IslandLayout.listTopFadeHeight)
+            // No fade at the top: the first row is the one the user came for, and the
+            // backdrop behind it is what fades, not the row.
+            Rectangle().fill(Color.black)
+                .frame(height: IslandLayout.listTopFadeHeight)
             Rectangle().fill(Color.black)
             LinearGradient(
                 colors: [Color.black, Color.black.opacity(0)],
@@ -238,10 +228,11 @@ struct QueueList: View {
         ScrollViewReader { proxy in
         ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: IslandLayout.rowSpacing) {
+                    // Measured once per pass: the open row is measured from its text, and
+                    // asking per row measured it once for every row in the list.
+                    let heights = model.rowHeights
                     ForEach(Array(model.rows.enumerated()), id: \.element.id) { index, row in
-                        let height = index < model.rowHeights.count
-                            ? model.rowHeights[index]
-                            : IslandLayout.queueRowHeight
+                        let height = index < heights.count ? heights[index] : IslandLayout.queueRowHeight
                         QueueRow(item: row, detail: model.detailRowID == row.id, height: height) {
                             model.openRow(row)
                         }
@@ -305,22 +296,14 @@ private struct IslandGlassChrome: ViewModifier {
     let enabled: Bool
 
     func body(content: Content) -> some View {
-        if #available(macOS 26.0, *) {
-            if enabled {
-                content
-                    .background(shape.fill(Color.black.opacity(IslandGlassTint.scrimOpacity)))
-                    .glassEffect(IslandGlass.effect, in: shape)
-            } else {
-                content
-            }
+        // The system's own Liquid Glass, untinted: the surface macOS draws for its own
+        // banners. The rows in the list use the same call, so a single pill and a list of
+        // them read as one family.
+        if enabled {
+            content
+                .glassEffect(.regular, in: shape)
         } else {
-            if enabled {
-                content
-                    .background(.ultraThinMaterial, in: shape)
-                    .overlay(shape.stroke(Color.white.opacity(0.12), lineWidth: 1))
-            } else {
-                content
-            }
+            content
         }
     }
 }
@@ -369,14 +352,8 @@ private struct QueueRow: View {
             .padding(.horizontal, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
             .frame(height: height)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(Color.black.opacity(0.55))
-            )
-            .overlay(
-                Capsule(style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
-            )
+            // The system's own Liquid Glass, untinted, like the pill and the banners macOS draws.
+            .glassEffect(.regular, in: Capsule(style: .continuous))
             .contentShape(Capsule(style: .continuous))
         }
         .buttonStyle(.plain)
@@ -397,9 +374,25 @@ private struct QueueRow: View {
     }
 }
 
-/// The warning both Clear all buttons carry, so the menu and the list cannot drift apart.
+/// The words both Clear all buttons carry, so the menu and the list cannot drift apart.
 enum ClearAllCopy {
     static let warning = "Clears every notification in Notification Center. This cannot be undone."
+}
+
+extension IslandModel.ClearState {
+    var buttonTitle: String {
+        switch self {
+        case .idle: return "Clear all"
+        case .clearing: return "Clearing..."
+        case .failed: return "Clear failed"
+        }
+    }
+
+    /// The tooltip: the warning, or what went wrong after a failed clear.
+    var helpText: String {
+        if case .failed(let reason) = self { return reason }
+        return ClearAllCopy.warning
+    }
 }
 
 /// The one button on glass. `.glass` is the system's own glass button style; the
@@ -410,63 +403,176 @@ private struct ClearAllButton: View {
     let state: IslandModel.ClearState
     let action: () -> Void
 
-    private var title: String {
-        switch state {
-        case .idle: return "Clear all"
-        case .clearing: return "Clearing..."
-        case .failed: return "Clear failed"
-        }
-    }
-
-    private var warning: String {
-        if case .failed(let reason) = state { return reason }
-        return ClearAllCopy.warning
-    }
-
     var body: some View {
-        // A plain capsule rather than `.glass`: over the transparent list the system
-        // glass button drew grey on grey and read as disabled, which it was not.
-        CapsuleButton(title: title, kind: .secondary, action: action)
+        CapsuleButton(title: state.buttonTitle, action: action)
             .opacity(state == .clearing ? 0.55 : 1)
             .disabled(state == .clearing)
-            .help(warning)
+            .help(state.helpText)
     }
 }
 
+/// The one button in the list: glass tinted with the brand red, so it reads as a button
+/// and not as another row. Plain button style and a glass effect that is not interactive,
+/// because the system's glass button styles bring a hover and press effect with them.
 private struct CapsuleButton: View {
-    enum Kind { case primary, secondary }
-
     let title: String
-    let kind: Kind
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Text(verbatim: title)
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color.white)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
                 .frame(maxWidth: .infinity)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
-                .background(background, in: Capsule(style: .continuous))
-                .foregroundStyle(foreground)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .glassEffect(.regular.tint(AppColors.brand.opacity(0.85)), in: Capsule(style: .continuous))
+                .contentShape(Capsule(style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text(verbatim: title))
     }
+}
 
-    private var background: Color {
-        switch kind {
-        case .primary: return Color.white
-        case .secondary: return Color.white.opacity(0.34)
+
+/// The blurred ground behind the list. The material is the system's own, so Reduce
+/// Transparency turns it into a flat fill without any code here. Two masks multiply: one
+/// fades the left and right edges, one fades the bottom, and the top stays full.
+struct ListBackdrop: View {
+    var veil = true
+
+    var body: some View {
+        // The fades are capped by the size, so a short empty list keeps a solid middle
+        // instead of being faded away entirely.
+        GeometryReader { proxy in
+            let side = min(IslandLayout.backdropSideFade, proxy.size.width / 4)
+            let bottom = min(IslandLayout.backdropBottomFade, proxy.size.height * 0.45)
+            let top = min(IslandLayout.backdropTopFade, proxy.size.height * 0.2)
+            BackdropSurface(side: side, bottom: bottom, top: top, veil: veil)
+                .mask {
+                    // A feathered rounded rectangle, so the veil falls away the way the
+                    // stacked blur does: softly, and rounder than a box.
+                    RoundedRectangle(cornerRadius: IslandLayout.backdropCorner, style: .continuous)
+                        .fill(Color.black)
+                        .padding(.horizontal, side)
+                        .padding(.top, top)
+                        .padding(.bottom, bottom)
+                        .blur(radius: max(side, bottom) / 2.2)
+                }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+
+/// A blur of whatever is behind the window. SwiftUI's materials only blur what is drawn
+/// inside the same window, and this window is transparent, so they show nothing here.
+///
+/// The blur is composited by the window server. A SwiftUI mask, a layer mask and a
+/// gradient `maskImage` all leave it with a hard edge at the window's border, so the fade
+/// is built out of the blur itself: a stack of blur layers, each one a little further
+/// in from the left, right and bottom edges and each partly transparent. Where the layers
+/// overlap the blur is full strength, and at the very edge only the outermost one is left.
+struct BehindWindowBlur: NSViewRepresentable {
+    var side: CGFloat = 0
+    var bottom: CGFloat = 0
+    var top: CGFloat = 0
+
+    func makeNSView(context: Context) -> SteppedBlurView {
+        let view = SteppedBlurView()
+        view.side = side
+        view.bottom = bottom
+        view.top = top
+        return view
+    }
+
+    func updateNSView(_ view: SteppedBlurView, context: Context) {
+        guard view.side != side || view.bottom != bottom || view.top != top else { return }
+        view.side = side
+        view.bottom = bottom
+        view.top = top
+        view.needsLayout = true
+    }
+}
+
+final class SteppedBlurView: NSView {
+    var side: CGFloat = 0
+    var bottom: CGFloat = 0
+    var top: CGFloat = 0
+
+    /// Layers in the stack. Each adds `layerAlpha` of blur, so the inner area reaches
+    /// 1 - 0.5^6, which is 98 percent. Few layers on purpose: every one is a blur the
+    /// window server has to compute.
+    private static let steps = 6
+    private static let layerAlpha: CGFloat = 0.5
+    private var layers: [NSVisualEffectView] = []
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        for _ in 0..<Self.steps {
+            let blur = NSVisualEffectView()
+            blur.blendingMode = .behindWindow
+            blur.material = .hudWindow
+            blur.state = .active
+            blur.appearance = NSAppearance(named: .darkAqua)
+            blur.alphaValue = Self.layerAlpha
+            blur.wantsLayer = true
+            blur.layer?.masksToBounds = true
+            addSubview(blur)
+            layers.append(blur)
         }
     }
 
-    private var foreground: Color {
-        switch kind {
-        case .primary: return Color.black
-        case .secondary: return Color.white
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func layout() {
+        super.layout()
+        let w = bounds.width, h = bounds.height
+        let sideStep = min(side, w / 2) / CGFloat(Self.steps)
+        let bottomStep = min(bottom, h) / CGFloat(Self.steps)
+        let topStep = min(top, h) / CGFloat(Self.steps)
+        for (index, blur) in layers.enumerated() {
+            let i = CGFloat(index)
+            let x = sideStep * i
+            let y = bottomStep * i
+            let t = topStep * i
+            // Not flipped: y grows upwards, so the bottom inset is the origin.
+            let frame = NSRect(x: x, y: y, width: max(0, w - 2 * x), height: max(0, h - y - t))
+            blur.frame = frame
+            blur.layer?.cornerRadius = min(IslandLayout.backdropCorner, frame.width / 2, frame.height / 2)
         }
+    }
+}
+
+
+/// The list's ground: the blur with a dark veil over it, so the backdrop reads as a
+/// surface and not as a smear. The veil is what sets how opaque the blur feels.
+struct BackdropSurface: View {
+    var side: CGFloat = 0
+    var bottom: CGFloat = 0
+    var top: CGFloat = 0
+    var veil = true
+
+    var body: some View {
+        ZStack {
+            BehindWindowBlur(side: side, bottom: bottom, top: top)
+            if veil { Color.black.opacity(IslandLayout.backdropVeil) }
+        }
+    }
+}
+
+
+/// The one blurred ground behind the open list, from the bottom of the menu bar down past
+/// the last row, fading out on all four sides. It lives in its own window because a blur
+/// can only cover the window it is in, and it stops short of the bar because the bar cuts
+/// it off hard.
+struct TopBlurStrip: View {
+    var veil = true
+
+    var body: some View {
+        ListBackdrop(veil: veil)
     }
 }

@@ -28,22 +28,21 @@ struct IconTests {
         #expect(opaque > 8, "the capsule drew nothing")
     }
 
-    @Test("The badge keeps its Imperator red dot")
-    func badgeKeepsItsImperatorRedDot() throws {
-        let image = MenuBarIcon.make(badge: true)
-        #expect(!image.isTemplate, "a coloured badge must not be recoloured")
-        let rep = try render(image)
-        var red = 0
-        for x in 0..<18 {
-            for y in 0..<18 {
-                guard let color = rep.colorAt(x: x, y: y), color.alphaComponent > 0.9 else { continue }
-                let closeToBadge = abs(color.redComponent - 0xA0 / 255.0) < 0.05
-                    && abs(color.greenComponent - 0x18 / 255.0) < 0.05
-                    && abs(color.blueComponent - 0x18 / 255.0) < 0.05
-                if closeToBadge { red += 1 }
-            }
-        }
-        #expect(red > 4, "no #A01818 dot was drawn")
+    @Test("The badge is the brandbook dot: 8 pt, badge red")
+    func badgeIsTheBrandbookDot() throws {
+        #expect(MenuBarIcon.badgeDiameter == 8)
+        let color = try #require(MenuBarIcon.badgeColor.usingColorSpace(.sRGB))
+        #expect(abs(color.redComponent - 0xD9 / 255.0) < 0.001)
+        #expect(abs(color.greenComponent - 0x33 / 255.0) < 0.001)
+        #expect(abs(color.blueComponent - 0x33 / 255.0) < 0.001)
+    }
+
+    @Test("The dot sits in the bottom right corner of a flipped status button")
+    func badgeSitsBottomRight() {
+        let square = MenuBarIcon.badgeRect(in: NSRect(x: 0, y: 0, width: 22, height: 22))
+        #expect(square == NSRect(x: 14, y: 14, width: 8, height: 8))
+        let wide = MenuBarIcon.badgeRect(in: NSRect(x: 0, y: 0, width: 30, height: 22))
+        #expect(wide.maxX == 30 && wide.maxY == 22, "pinned to the corner whatever the width")
     }
 
     private func render(_ image: NSImage, size: CGFloat = 18) throws -> NSBitmapImageRep {

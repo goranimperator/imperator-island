@@ -48,6 +48,18 @@ public enum IslandLayout {
     public static let rowSpacing: CGFloat = 6
     /// The band at the bottom of the list where rows fade out instead of being cut.
     public static let listFadeHeight: CGFloat = 32
+    /// How far the blurred ground behind the list takes to fade out at its left and
+    /// right edges, and at its bottom edge, in points.
+    public static let backdropSideFade: CGFloat = 36
+    /// The fade at the top, where the blur meets the menu bar. It ends where the first row
+    /// starts, so the blur is already gone by the time it would be cut off by the bar.
+    public static let backdropTopFade: CGFloat = 17
+    /// Corner radius of the blurred ground. Large, so the blur reads as a soft oval around
+    /// the pills and not as a rectangle with feathered edges.
+    public static let backdropCorner: CGFloat = 70
+    /// How much black sits over the blur, 0 to 1. Higher is more opaque.
+    public static let backdropVeil: Double = 0
+    public static let backdropBottomFade: CGFloat = 56
     /// The band at the top, where a row sliding out is softened toward the menu bar.
     /// Short on purpose: the first row starts right at the top, so a full band would dim
     /// it whenever the list sits at its top.

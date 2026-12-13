@@ -15,8 +15,9 @@ import os
 /// The store is watched on two levels and read on a third, because each of them has a
 /// blind spot. A file system source catches a write within milliseconds but goes deaf
 /// when the daemon replaces the file. A source on the folder catches that replacement
-/// but says nothing about a write. The two second poll reads the newest row id and
-/// nothing else, so it can settle both cases without the cost of a full read.
+/// but says nothing about a write. The two second poll compares the size and the
+/// modification time of the store files and reads only when they changed, so it can
+/// settle both cases without copying the store when nothing was written.
 nonisolated final class NotificationWatcher: @unchecked Sendable {
     enum State: Equatable, Sendable {
         case starting
@@ -53,10 +54,10 @@ nonisolated final class NotificationWatcher: @unchecked Sendable {
 
     /// Unified logging is where a background app's failures are visible. Only the
     /// state goes in: notification text stays out of the log.
-    private let logger = Logger(subsystem: "com.goran.ImperatorIsland", category: "notifications")
+    private let logger = Logger(subsystem: AppIdentity.bundleIdentifier, category: "notifications")
     /// Everything that touches the store or a file descriptor runs here, in order.
     /// A read can never overlap another read, and the cursor has one owner.
-    private let queue = DispatchQueue(label: "com.goran.ImperatorIsland.store", qos: .utility)
+    private let queue = DispatchQueue(label: AppIdentity.bundleIdentifier + ".store", qos: .utility)
     /// The fallback tick. The file sources normally arrive first; this is the one
     /// that notices a store rewritten behind a descriptor that stayed open.
     private let pollInterval: Duration = .seconds(2)
@@ -91,6 +92,8 @@ nonisolated final class NotificationWatcher: @unchecked Sendable {
     private var lastSignature: String?
     private var lastState: State?
     private var loggedShapeGap = false
+    /// The parser health goes to the log once per launch, not on every reopen.
+    private var loggedHealth = false
     private var retryAt: Date?
     private var lastSuccessAt = Date.now
     private var lastRearmAt = Date.distantPast
@@ -285,24 +288,13 @@ nonisolated final class NotificationWatcher: @unchecked Sendable {
     private func read(force: Bool = false) {
         if let retryAt, Date.now < retryAt { return }
 
+        // A store found now is opened inside the same snapshot as the read below: the
+        // newest row id, the parser health and the read all come from one copy.
+        var opening: NotificationDatabase?
         if database == nil {
             switch NotificationDatabase.resolve() {
             case .found(let found):
-                do {
-                    let newest = try found.maxRecordID()
-                    let stored = ignoreStoredCursor ? nil : Self.storedCursor()
-                    ignoreStoredCursor = false
-                    cursor = CursorPolicy.resume(stored: stored, newest: newest)
-                    Self.saveCursor(cursor)
-                } catch {
-                    retryAt = Date.now.addingTimeInterval(3)
-                    publish(Self.state(for: error, at: found.databaseURL))
-                    return
-                }
-                database = found
-                retryAt = nil
-                lastSignature = nil
-                logHealth(found)
+                opening = found
             case .permissionDenied(let path):
                 retryAt = Date.now.addingTimeInterval(3)
                 publish(.permissionDenied(path))
@@ -314,9 +306,9 @@ nonisolated final class NotificationWatcher: @unchecked Sendable {
             }
         }
 
-        guard let store = database else { return }
+        guard let store = database ?? opening else { return }
         let signature = Self.signature(of: store.databaseURL)
-        if !force, let signature, signature == lastSignature {
+        if opening == nil, !force, let signature, signature == lastSignature {
             // The store is readable and quiet, which is a healthy check and not a stall.
             // Without this the watchdog counted every quiet minute as a dead reader and
             // rearmed, so a calm Mac filled the log with health noise.
@@ -326,10 +318,33 @@ nonisolated final class NotificationWatcher: @unchecked Sendable {
         lastSignature = signature
 
         do {
-            // One snapshot for all three questions. Each one used to copy the store
-            // on its own, so a single read copied it three times.
             let tracked = recordIDs()
-            let read = try store.read(after: cursor, deliveredAfter: lastPresentedAt, tracked: tracked)
+            var health: NotificationDatabase.Health?
+            let read = try store.withSnapshot { snapshot in
+                if opening != nil {
+                    let newest = try snapshot.maxRecordID()
+                    let stored = ignoreStoredCursor ? nil : Self.storedCursor()
+                    ignoreStoredCursor = false
+                    cursor = CursorPolicy.resume(stored: stored, newest: newest)
+                    Self.saveCursor(cursor)
+                }
+                let read = try snapshot.read(after: cursor, deliveredAfter: lastPresentedAt, tracked: tracked)
+                // Key names only, once per launch and once more if a read finds rows the
+                // parser cannot read: what tells a parser that does not match this macOS
+                // release from a store that really holds nothing.
+                let gap = read.page.rawRecords > read.page.items.count && !loggedShapeGap
+                if (opening != nil && !loggedHealth) || gap {
+                    health = try? snapshot.health()
+                    loggedHealth = true
+                    if gap { loggedShapeGap = true }
+                }
+                return read
+            }
+            if let opening {
+                database = opening
+                retryAt = nil
+            }
+            if let health { logHealth(health) }
             let page = read.page
             lastSuccessAt = .now
             // The page came back, so this is a good read. The extras are logged and
@@ -342,10 +357,6 @@ nonisolated final class NotificationWatcher: @unchecked Sendable {
                 logger.error("store read: the vanished query failed, the page is kept")
             }
             var fresh = page.items
-            if !read.vanished.isEmpty {
-                let handler = onVanished
-                Task { @MainActor in handler(read.vanished) }
-            }
             logger.info("store read: cursor \(self.cursor) newest \(page.newestRecordID ?? -1), \(page.rawRecords) rows, \(fresh.count) usable, \(page.silencedRecords) not presented")
 
             // The cursor moves past rows that were silenced, or they would be re-read
@@ -381,33 +392,42 @@ nonisolated final class NotificationWatcher: @unchecked Sendable {
                     fresh.sort { $0.deliveredAt < $1.deliveredAt }
                 }
             }
-            if page.rawRecords > fresh.count, !loggedShapeGap {
-                // Key names only. This is what tells a parser that does not match
-                // this macOS release from a store that really holds nothing.
-                loggedShapeGap = true
-                logHealth(store)
+
+            // One hop to the main actor per read, in order: what left the store first,
+            // then what arrived, oldest first.
+            let vanished = read.vanished
+            if !vanished.isEmpty || !fresh.isEmpty {
+                let vanish = onVanished
+                let deliver = onNotification
+                let batch = fresh
+                Task { @MainActor in
+                    if !vanished.isEmpty { vanish(vanished) }
+                    for notification in batch { deliver?(notification) }
+                }
             }
             guard !fresh.isEmpty else {
-                if lastState == nil { publish(.reading(readCount)) }
+                // Equal states are not published twice, so a quiet read is silent and the
+                // first good read after a failure clears the failure.
+                publish(.reading(readCount))
                 return
             }
+            readCount += fresh.count
             for notification in fresh {
-                readCount += 1
                 lastPresentedAt = max(lastPresentedAt, notification.deliveredAt)
-                let handler = onNotification
-                Task { @MainActor in handler?(notification) }
             }
             publish(.reading(readCount))
         } catch {
+            // The reader starts over, but keeps the state it last published: the same
+            // failure every three seconds is one log line, not one per retry.
+            let published = lastState
             reset()
+            lastState = published
             retryAt = Date.now.addingTimeInterval(3)
             publish(Self.state(for: error, at: store.databaseURL))
         }
     }
 
-    /// Runs once per launch, and again only if a read finds rows it cannot parse.
-    private func logHealth(_ store: NotificationDatabase) {
-        guard let health = try? store.recordHealth() else { return }
+    private func logHealth(_ health: NotificationDatabase.Health) {
         let shapes = health.unparsedShapes.joined(separator: " | ")
         logger.notice(
             "store check: \(health.parsedRecords) of \(health.rawRecords) newest records carry text, \(health.presentedRecords) presented\(shapes.isEmpty ? "" : ", unparsed: \(shapes)", privacy: .public)"

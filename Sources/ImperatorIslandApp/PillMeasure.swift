@@ -25,7 +25,7 @@ enum PillMeasure {
             body: longSummary,
             deliveredAt: .now
         )
-        let item = IslandModel.Item(id: -1, notification: sample, appName: "Mail")
+        let item = IslandModel.Item(notification: sample, appName: "Mail")
 
         print("collapsedHeight in use: \(IslandMetrics.collapsedHeight) pt")
         let widths: [CGFloat] = [

@@ -4,10 +4,28 @@ A menu bar app for macOS that turns notifications from every app into a Dynamic 
 
 Started from the Claudius Island codebase, kept for its island geometry and menu bar panel. Everything that knew about Claude Code hooks is gone.
 
+Requires macOS 27.2 or later. Built and tested on macOS 27.2 only.
+
+Install at your own risk. The app is not notarized and carries no Apple Developer signature, so macOS cannot vouch for it. It is provided as is, with no warranty, under the MIT license.
+
+## Install
+
+Download the zip from Releases, unpack it and move `Imperator Island.app` to `/Applications`. The first launch is blocked by Gatekeeper: right-click the app and choose Open, or run `xattr -dr com.apple.quarantine "/Applications/Imperator Island.app"`.
+
+## Permissions
+
+- **Full Disk Access**, to read the notification store. See below for why there is no other way.
+- **Notifications**, asked once, and only when an update is found, to announce it.
+
+## Use
+
+The pill appears by itself. Click it to open the sender, double click it for the list. In the menu bar, double click the icon, swipe down on it or scroll down over the bar to open the list; scroll up to close it. The menu has Test notification, Clear all, Open at Login, Settings, About and Quit.
+
+
 ## What it does
 
 1. macOS writes each delivered notification to a store on disk.
-2. The app reads that store half a second at a time and picks up whatever is new.
+2. The app checks that store every two seconds, and sooner when its files change, and picks up whatever is new.
 3. The pill fades in at 200 points wide and 10 points above its resting place, then grows to its full width and drops into place. It carries the sending app's icon on the left and as much of the title and summary as fits beside it, capped at 300 points, with an ellipsis where the text runs out.
 4. It collapses on its own after 1 to 5 seconds, set in Settings. The entry and the exit each take 0.30 s. The pill leaves the way it came: it shrinks back to 200 points wide, lifts 10 points and fades out. The hold starts once the pill has finished expanding.
 5. A click on the pill opens the app that sent the notification.
@@ -47,21 +65,24 @@ Scroll down opens the list as well, from the icon and from anywhere in the menu 
 
 A drag down is meant to do the same, and it does not work. The code is there (a hand written drag loop on the icon, and a global monitor over the menu bar band), but no drag is delivered to the app, in either place. Double click and scroll down are the ways in for now. NOTES.md records what was tried and the next step.
 
-No real scroll has been tried yet, so the scroll path is unconfirmed too. Watch for the line `menu bar scroll, list shown true` in the log.
+No real scroll has been tried yet, so the scroll path is unconfirmed too. Watch for the line `menu bar scroll, list opened` in the log.
 
 ## The notification list
 
-The list shows what is queued and what the island has already shown. It keeps the last 20 shown entries, newest first, so the gesture has something to open after a pill has collapsed. Opening an entry opens its app and drops the entry; Clear all drops everything.
+The list shows what is queued and what the island has already shown. It keeps the last 20 shown entries, newest first, so the gesture has something to open after a pill has collapsed. Opening an entry opens its app and drops the entry; Clear all drops everything, after a question.
+
+Each row is a Liquid Glass capsule over a blurred backdrop that fades out at its edges. The backdrop is a window of its own under the pills, so it stays behind the menu bar's icons. Reduce Transparency is honoured by the system materials.
 
 The list opens even when it has nothing to show, with the line `No notifications` and no Clear all button. Closing it does not replay the old entries as pills.
 
 ## Clear all
 
-The button at the bottom of the queue clears the whole notification centre, not just the rows the island is holding. It cannot be undone. It floats over the list's bottom band, and rows fade out before they reach it. The button is only drawn when the list has rows.
+Both Clear all buttons, the one in the list and the one in the menu, ask first: the list closes, the menu opens and an alert says what will be cleared. Cancel leaves everything as it was. The button at the bottom of the queue clears the whole notification centre, not just the rows the island is holding. It cannot be undone. It floats over the list's bottom band, and rows fade out before they reach it. The button is only drawn when the list has rows.
 
 - The queue empties and the reader's cursor resets, so the next notification that arrives is shown instead of skipped.
 - The app's own delivered notifications are removed.
 - The notification daemon is stopped, the rows in its store are deleted, and the daemon and Notification Center are started again.
+- The delete is one transaction, so a failure leaves the store as it was. None of it runs on the main thread.
 - Two seconds later the store is read back. If a step failed, or rows are still there, the button says "Clear failed" with the reason instead of claiming success.
 
 ## Settings
@@ -70,6 +91,7 @@ One page, no tabs.
 
 - Keep on screen: 1, 2, 3, 4 or 5 seconds.
 - Open at Login.
+- Updates: a daily check of the latest GitHub release, Check Now, and a Download link. The one request sends only the app name and version.
 - Access: Full Disk Access state, a button to open that pane, and Check again.
 - Native banners: a button to the Notifications pane.
 - Test notification.
@@ -84,11 +106,11 @@ There is no public API for reading another app's notifications. `UNUserNotificat
 ~/Library/Group Containers/group.com.apple.usernoted/db2/db
 ```
 
-Sequoia and later keep it there; older systems used `$(getconf DARWIN_USER_DIR)/com.apple.notificationcenter/db2/db`, and both are probed.
+Sequoia and later keep it there, and this app requires macOS 27.2, so that is the only place it looks.
 
 Three consequences, stated because they shape what you see:
 
-- **Full Disk Access is required.** Without it the store cannot even be listed. Settings says so, and offers the pane and a re-check. A rebuild of the ad-hoc signed bundle can drop the grant; if the island goes quiet after `make bundle`, re-add the app in that pane.
+- **Full Disk Access is required.** Without it the store cannot even be listed. Settings says so, and offers the pane and a re-check. The grant belongs to the bundle identifier and the signing certificate. The bundle id changed to `com.goranimperator.ImperatorIsland` when the app joined the Imperator naming, so a copy from before that needs the grant once more, and Open at Login has to be switched on again. The old login item stays listed under System Settings, General, Login Items until you remove it.
 - **The store is written a few seconds after the banner is drawn.** The island can therefore appear a few seconds after the notification was delivered. A notification the sender withdraws inside that window never reaches the island at all.
 - **Turning notifications off does not work.** With Allow notifications off, macOS never delivers the notification, so nothing is written and there is nothing to read. The way to keep the island as the only place a notification appears is to turn off Desktop for each app in Notifications and leave Allow notifications and Notification Center on.
 
@@ -119,7 +141,7 @@ otool -l build/ImperatorIsland.app/Contents/MacOS/ImperatorIsland | awk '/LC_BUI
 
 Expect `minos 27.2` and `sdk 27.2`.
 
-## Build and run
+## Build
 
 ```sh
 make bundle
@@ -134,7 +156,7 @@ With a certificate the requirement names the certificate, the grant survives.
 
 ```sh
 codesign -d -r- build/ImperatorIsland.app
-# designated => identifier "com.goran.ImperatorIsland" and certificate root = H"f394..."
+# designated => identifier "com.goranimperator.ImperatorIsland" and certificate root = H"f394..."
 ```
 
 Another identity name, for a machine without that certificate:
@@ -175,13 +197,17 @@ The app is a menu bar item with a capsule glyph and no Dock icon (`LSUIElement`)
 swift test
 ```
 
-82 tests in 13 suites:
+The suite covers:
 
 - store reader against a fixture database with the real schema: cursor semantics, Cocoa epoch dates, the `presented` count, rows delivered after a time whatever their id, missing file versus unreadable, bundle identifier join, the combined read, and either of its two extra queries failing without losing the page
 - plist decode: the `req` shape macOS writes, a wrapped shape, long key spellings, empty strings, garbage input, the nesting cap
 - swipe direction with and without natural scrolling, threshold, multi-event accumulation
 - pill width clamping and the macOS text limits
-- the menu bar glyph as a template image, and its red badge
+- the queue rules: history list, live arrivals while it is open, reused record ids
+- the delete in one transaction, and the Clear all sequence off the main thread
+- one scroll gesture rule for the island and the menu bar, and event monitors that live only while the island is on screen
+- the menu bar glyph as a template image, and the 8 pt badge dot
+- release version comparison and the one time settings migration
 
 The live store is not read in tests: it needs Full Disk Access, which a test process has no business holding. The fixture uses the schema the store is known to have, not a copy.
 
@@ -194,3 +220,26 @@ The live store is not read in tests: it needs Full Disk Access, which a test pro
 - Apps that put no text in a notification show only their name.
 - A Focus mode silences the banner, not the record. macOS still writes the row and marks it not presented. The island shows it anyway, so Do Not Disturb does not hide notifications from the island. The same flag is set on banners that were drawn, which is why it is not used as a filter.
 - The store format is undocumented. The parser accepts the known shapes and drops a record it cannot read rather than stalling the stream.
+
+## Release
+
+```sh
+make dist VERSION=x.y.z
+make release VERSION=x.y.z
+```
+
+`dist` builds a universal zip in `dist/` and touches nothing in git. `release` bumps the version, commits, tags, pushes and publishes the GitHub release, and only runs on a clean tree.
+
+## Layout
+
+| Path | What it holds |
+|---|---|
+| `Sources/IslandCore` | Queue rules, store reader, Clear all sequence, gesture and monitor helpers, release version. Testable without a window server. |
+| `Sources/ImperatorIslandApp` | AppKit and SwiftUI shell: island panel, status item, menu, settings, About, update check. |
+| `Tests/IslandCoreTests` | Swift Testing suites for the core. |
+| `Resources` | `Info.plist` and the app icon. |
+| `GATES.md`, `NOTES.md` | Acceptance ledger and open problems. |
+
+## License
+
+MIT, see `LICENSE`.

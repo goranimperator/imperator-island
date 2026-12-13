@@ -1,6 +1,17 @@
-APP := build/ImperatorIsland.app
-DESKTOP_APP := $(HOME)/Desktop/Imperator Island.app
-INSTALLED_APP := /Applications/Imperator Island.app
+APP_NAME     = Imperator Island
+BINARY_NAME  = ImperatorIsland
+APP         := build/$(BINARY_NAME).app
+DESKTOP_APP := $(HOME)/Desktop/$(APP_NAME).app
+INSTALLED_APP := /Applications/$(APP_NAME).app
+DIST         = dist
+ZIP          = $(DIST)/Imperator-Island-$(VERSION).zip
+BUILD_NUMBER = $(shell git rev-list --count HEAD 2>/dev/null || echo 1)
+# `release` commits before it tags, but every variable expands first, so the tagged
+# build needs the count plus that commit.
+RELEASE_BUILD_NUMBER = $(shell n=$$(git rev-list --count HEAD 2>/dev/null) && echo $$((n + 1)) || echo 1)
+# Empty builds for this Mac only. `dist` builds for both architectures.
+ARCHS       ?=
+UNIVERSAL    = --arch arm64 --arch x86_64
 
 # A fixed identity, not ad-hoc. TCC keys a Full Disk Access grant to the bundle path
 # plus the signing requirement, and an ad-hoc signature has the cdhash in its
@@ -10,7 +21,14 @@ INSTALLED_APP := /Applications/Imperator Island.app
 #   make bundle SIGN_IDENTITY="Apple Development: ..."
 SIGN_IDENTITY ?= Imperator Dev
 
-.PHONY: build test bundle run desktop install uninstall clean identity-check
+NOTES ?= Imperator Island shows incoming notifications as a pill that grows out of the \
+menu bar, with the whole list one gesture away.
+GATEKEEPER = Signed with a self-signed certificate and not notarized, so \
+Gatekeeper blocks the first launch: right-click the app and choose Open, or run \
+\`xattr -dr com.apple.quarantine \"/Applications/$(APP_NAME).app\"\`. \
+Grant Full Disk Access to the app once, then relaunch it.
+
+.PHONY: build test bundle run desktop install uninstall clean identity-check check-version dist release
 
 build:
 	swift build
@@ -27,10 +45,10 @@ identity-check:
 	}
 
 bundle: identity-check
-	swift build -c release
+	swift build -c release $(ARCHS)
 	rm -rf $(APP)
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
-	cp .build/release/ImperatorIsland $(APP)/Contents/MacOS/ImperatorIsland
+	cp "$$(swift build -c release $(ARCHS) --show-bin-path)/$(BINARY_NAME)" $(APP)/Contents/MacOS/$(BINARY_NAME)
 	cp Resources/Info.plist $(APP)/Contents/Info.plist
 	cp Resources/AppIcon.icns $(APP)/Contents/Resources/AppIcon.icns
 	codesign --force --sign "$(SIGN_IDENTITY)" $(APP)
@@ -50,7 +68,7 @@ desktop: bundle
 # `make install`. Quit by exact process name first: a running copy would keep its
 # menu bar item and you would end up with two islands.
 install: bundle
-	-pkill -x ImperatorIsland 2>/dev/null
+	-pkill -x $(BINARY_NAME) 2>/dev/null
 	sleep 1
 	rm -rf "$(INSTALLED_APP)"
 	cp -R "$(APP)" "$(INSTALLED_APP)"
@@ -59,9 +77,45 @@ install: bundle
 	@echo "Grant Full Disk Access to it once, in System Settings, Privacy and Security."
 
 uninstall:
-	-pkill -x ImperatorIsland 2>/dev/null
+	-pkill -x $(BINARY_NAME) 2>/dev/null
 	rm -rf "$(INSTALLED_APP)"
 	@echo "Removed $(INSTALLED_APP)"
 
 clean:
-	rm -rf .build build
+	rm -rf .build build dist
+
+check-version:
+	@test -n "$(VERSION)" || { echo "Usage: make $(MAKECMDGOALS) VERSION=1.0.0"; exit 1; }
+
+# Build a distributable zip, universal. Touches nothing in git, nothing on the remote.
+# The version goes into the built bundle only, not into the source plist, so a test zip
+# reports the version it will ship as without dirtying the working tree. Editing the
+# plist breaks the signature, so the bundle is signed again.
+dist: check-version
+	$(MAKE) bundle ARCHS="$(UNIVERSAL)"
+	@mkdir -p $(DIST)
+	rm -f "$(ZIP)"
+	/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(VERSION)" "$(APP)/Contents/Info.plist"
+	/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $(BUILD_NUMBER)" "$(APP)/Contents/Info.plist"
+	codesign --force --sign "$(SIGN_IDENTITY)" "$(APP)"
+	ditto -c -k --sequesterRsrc --keepParent "$(APP)" "$(ZIP)"
+	@echo "Packaged: $(ZIP)"
+
+# Bump version, commit, tag, push, publish the GitHub release with the zip attached.
+# Irreversible: only on Goran's word. `make dist` first, and test the zip.
+release: check-version
+	@git rev-parse --verify -q HEAD >/dev/null || { echo "No commits yet: commit the source first."; exit 1; }
+	@test -z "$$(git status --porcelain)" || { echo "Working tree not clean (untracked files count): commit first."; exit 1; }
+	/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(VERSION)" Resources/Info.plist
+	/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $(RELEASE_BUILD_NUMBER)" Resources/Info.plist
+	$(MAKE) dist VERSION=$(VERSION) BUILD_NUMBER=$(RELEASE_BUILD_NUMBER)
+	git add Resources/Info.plist
+	git commit -m "Release v$(VERSION)"
+	git tag -a v$(VERSION) -m "$(APP_NAME) $(VERSION)"
+	git push origin HEAD
+	git push origin v$(VERSION)
+	gh release create v$(VERSION) \
+		--title "$(APP_NAME) $(VERSION)" \
+		--notes "$(NOTES) $(GATEKEEPER)" \
+		"$(ZIP)#$(APP_NAME) $(VERSION) (macOS)"
+	@echo "Released v$(VERSION)"

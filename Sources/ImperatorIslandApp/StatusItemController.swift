@@ -21,20 +21,23 @@ final class StatusItemController {
     /// kind of event, so there is nothing to lose on the way.
     private var menuBarScrollMonitor: Any?
     private var menuBarScrollLocalMonitor: Any?
-    private var scrollTravel: CGFloat = 0
-    private var lastScrollAt = Date.distantPast
-    private var scrollConsumed = false
+    private var scroll = ScrollGesture()
     private var menuBarDragMonitors: [Any] = []
     private var menuBarDragStart: NSPoint?
     private var menuBarDragging = false
     private var needsLayout = true
+    /// The red dot over the icon while notifications wait. A view on top of the button,
+    /// so the glyph underneath stays a template and keeps tinting for light and dark.
+    private var badgeDot: NSView?
+    /// The transparent view over the button that reads clicks and swipes.
+    private weak var clickOverlay: NSView?
     /// Gesture trouble is invisible otherwise: whether the overlay saw the mouse at all
     /// is the first question, and the answer is in the log.
-    private let logger = Logger(subsystem: "com.goran.ImperatorIsland", category: "status")
+    private let logger = Logger(subsystem: AppIdentity.bundleIdentifier, category: "status")
 
     init(app: AppDelegate) {
         self.app = app
-        self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         self.panel = MenuBarPanel(
             contentRect: NSRect(x: 0, y: 0, width: MenuPanelMetrics.width, height: 200),
             styleMask: [.borderless, .nonactivatingPanel],
@@ -61,18 +64,17 @@ final class StatusItemController {
         overlay.onClosePanel = { [weak self] in self?.close() }
         overlay.onDoubleClick = { [weak self] in
             guard let self else { return }
-            // The list first. If the queue is empty there is nothing to show, so the
-            // menu comes back instead of leaving an empty click.
-            let shown = self.app.showNotificationList()
-            self.logger.info("status double click, list shown \(shown, privacy: .public)")
-            if !shown { self.open() }
+            // The list always opens: with nothing to show it is the empty list, which
+            // answers the gesture better than a menu that ignores it.
+            self.app.showNotificationList()
+            self.logger.info("status double click, list opened")
         }
         // A swipe down from the icon is the second way to the list, the one a hand
         // already knows from the pill.
         overlay.onSwipeDown = { [weak self] in
             guard let self else { return }
-            let shown = self.app.showNotificationList()
-            self.logger.info("status swipe down, list shown \(shown, privacy: .public)")
+            self.app.showNotificationList()
+            self.logger.info("status swipe down, list opened")
         }
         overlay.onSawMouseDown = { [weak self] count in
             self?.logger.info("status mouse down \(count, privacy: .public)")
@@ -84,26 +86,40 @@ final class StatusItemController {
             self?.logger.info("status event \(kind, privacy: .public)")
         }
         button.addSubview(overlay)
+        clickOverlay = overlay
         installMenuBarSwipe()
         installMenuBarScroll()
         logger.info("status item frame \(String(describing: button.bounds), privacy: .public), overlay \(String(describing: overlay.frame), privacy: .public)")
-        updateBadge(app.queuedCount)
+        updateBadge(app.pendingCount)
     }
 
-    /// A red dot in the icon corner only while something waits behind the item on
-    /// screen, drawn into the bitmap so it keeps its colour in any menu bar. A single
-    /// arrival is what the island itself shows, so the icon stays plain for it.
+    /// The brandbook badge: an 8 pt red dot in the corner of the icon, only while
+    /// something waits that nobody has seen. A single arrival is what the island itself
+    /// shows, so the icon stays plain for it.
     private func updateBadge(_ count: Int) {
         guard let button = statusItem.button else { return }
         // The overlay is laid out before the item has a width. Without this, an item
         // that reported zero bounds at configure time would keep a zero sized overlay
         // that never receives a click.
-        if let overlay = button.subviews.first {
-            overlay.frame = button.bounds
-        }
+        clickOverlay?.frame = button.bounds
         button.alphaValue = 1
         button.imagePosition = .imageOnly
-        button.image = MenuBarIcon.make(size: 18, badge: count > 0)
+        if button.image == nil { button.image = MenuBarIcon.make(size: 18) }
+
+        guard count > 0 else {
+            badgeDot?.removeFromSuperview()
+            badgeDot = nil
+            return
+        }
+        let dot = badgeDot ?? BadgeDotView()
+        dot.frame = MenuBarIcon.badgeRect(in: button.bounds)
+        if badgeDot == nil {
+            dot.wantsLayer = true
+            dot.layer?.backgroundColor = MenuBarIcon.badgeColor.cgColor
+            dot.layer?.cornerRadius = MenuBarIcon.badgeDiameter / 2
+            button.addSubview(dot)
+            badgeDot = dot
+        }
     }
 
     private func configurePanel() {
@@ -136,13 +152,13 @@ final class StatusItemController {
     private func observeContent() {
         withObservationTracking {
             _ = app.state
-            _ = app.queuedCount
+            _ = app.pendingCount
         } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self else { return }
                 self.observeContent()
                 self.layoutChanged()
-                self.updateBadge(self.app.queuedCount)
+                self.updateBadge(self.app.pendingCount)
             }
         }
     }
@@ -167,13 +183,18 @@ final class StatusItemController {
 
     func close() {
         removeMonitors()
+        // A question left pending would pop up again the next time the menu opens.
+        app.isConfirmingClearAll = false
         panel.orderOut(nil)
     }
 
+    /// A press in the menu bar followed by a drag down. The global monitor only wakes for
+    /// presses, and `menuBarPressed` ignores any press outside the bar before it does
+    /// anything else; the drag monitors exist only between that press and its release.
     private func installMenuBarSwipe() {
         guard menuBarMonitor == nil else { return }
         menuBarMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] _ in
-            Task { @MainActor in self?.menuBarPressed() }
+            self?.menuBarPressed()
         }
     }
 
@@ -185,10 +206,10 @@ final class StatusItemController {
         menuBarDragStart = point
         menuBarDragging = false
         let moved = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDragged]) { [weak self] _ in
-            Task { @MainActor in self?.menuBarMoved() }
+            self?.menuBarMoved()
         }
         let ended = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseUp]) { [weak self] _ in
-            Task { @MainActor in self?.menuBarEnded() }
+            self?.menuBarEnded()
         }
         menuBarDragMonitors = [moved, ended].compactMap { $0 }
     }
@@ -207,12 +228,10 @@ final class StatusItemController {
         // and release is enough, and some menu bar presses swallow the dragged events.
         guard let start = menuBarDragStart else { return }
         let point = NSEvent.mouseLocation
-        let dx = abs(point.x - start.x)
-        let dy = start.y - point.y
-        logger.info("menu bar drag ended, dx \(Int(dx), privacy: .public) dy \(Int(dy), privacy: .public)")
-        guard dy >= 12, dx < dy else { return }
-        let shown = app.showNotificationList()
-        logger.info("menu bar swipe, list shown \(shown, privacy: .public)")
+        logger.info("menu bar drag ended, dx \(Int(abs(point.x - start.x)), privacy: .public) dy \(Int(start.y - point.y), privacy: .public)")
+        guard IslandSwipe.isDownSwipe(from: start, to: point) else { return }
+        app.showNotificationList()
+        logger.info("menu bar swipe, list opened")
     }
 
     private func endMenuBarDrag() {
@@ -227,67 +246,49 @@ final class StatusItemController {
     ///
     /// Two monitors: a global one sees scrolls that go to other apps, and a local one
     /// sees the scroll over our own icon, which belongs to this app. Both feed the same
-    /// accumulator, since only one of them answers each event.
+    /// gesture, since only one of them answers each event. These stay on for as long as
+    /// the app runs, because the gesture is how the list opens when nothing is on screen,
+    /// so each handler leaves at once for a pointer outside the bar.
     private func installMenuBarScroll() {
         guard menuBarScrollMonitor == nil else { return }
         menuBarScrollMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.scrollWheel]) { [weak self] event in
-            // Read the event here. It is only valid while this handler runs.
-            let travel = IslandSwipe.wheelTravel(
-                event.scrollingDeltaY,
-                inverted: event.isDirectionInvertedFromDevice,
-                precise: event.hasPreciseScrollingDeltas
-            )
-            let momentum = event.momentumPhase != []
-            let point = NSEvent.mouseLocation
-            Task { @MainActor in
-                self?.menuBarScrolled(travel: travel, momentum: momentum, at: point)
-            }
+            self?.menuBarScrolled(event)
         }
         menuBarScrollLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel]) { [weak self] event in
-            let travel = IslandSwipe.wheelTravel(
-                event.scrollingDeltaY,
-                inverted: event.isDirectionInvertedFromDevice,
-                precise: event.hasPreciseScrollingDeltas
-            )
-            let momentum = event.momentumPhase != []
-            let point = NSEvent.mouseLocation
-            Task { @MainActor in
-                self?.menuBarScrolled(travel: travel, momentum: momentum, at: point)
-            }
+            self?.menuBarScrolled(event)
             return event
         }
     }
 
-    private func menuBarScrolled(travel: CGFloat, momentum: Bool, at point: NSPoint) {
-        // Inertia keeps coming after the fingers lift. The list opens on the fingers,
-        // not on the coast that follows them.
-        if momentum { return }
-        guard isInMenuBar(point) else {
-            scrollTravel = 0
+    private func menuBarScrolled(_ event: NSEvent) {
+        guard isInMenuBar(NSEvent.mouseLocation) else {
+            scroll.dropTravel()
             return
         }
-        let now = Date.now
-        if now.timeIntervalSince(lastScrollAt) > 0.35 {
-            scrollTravel = 0
-            scrollConsumed = false
-        }
-        lastScrollAt = now
-        guard !scrollConsumed else { return }
-        scrollTravel += travel
-        // Down the page opens the list and up closes it, with the same threshold in
-        // both directions, so one gesture does one thing.
-        if scrollTravel <= -IslandSwipe.threshold {
-            scrollTravel = 0
-            scrollConsumed = true
+        let travel = IslandSwipe.wheelTravel(
+            event.scrollingDeltaY,
+            inverted: event.isDirectionInvertedFromDevice,
+            precise: event.hasPreciseScrollingDeltas
+        )
+        // Down the page opens the list and up closes it, with the same threshold in both
+        // directions, so one gesture does one thing. Inertia after the fingers lift never
+        // counts: the list opens on the fingers, not on the coast that follows them.
+        switch scroll.feed(
+            delta: travel,
+            at: event.timestamp,
+            began: event.phase == .began,
+            momentum: event.momentumPhase != []
+        ) {
+        case .expand:
             // The menu is already up, so there is nothing to open.
             guard !panel.isVisible else { return }
-            let shown = app.showNotificationList()
-            logger.info("menu bar scroll, list shown \(shown, privacy: .public)")
-        } else if scrollTravel >= IslandSwipe.threshold {
-            scrollTravel = 0
-            scrollConsumed = true
+            app.showNotificationList()
+            logger.info("menu bar scroll, list opened")
+        case .dismiss:
             let closed = app.closeNotificationList()
             logger.info("menu bar scroll up, list closed \(closed, privacy: .public)")
+        case nil:
+            break
         }
     }
 
@@ -339,10 +340,10 @@ final class StatusItemController {
     private func installMonitors() {
         removeMonitors()
         globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            Task { @MainActor in self?.closeIfPointerOutside() }
+            self?.closeIfPointerOutside()
         }
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
-            Task { @MainActor in self?.closeIfPointerOutside() }
+            self?.closeIfPointerOutside()
             return event
         }
     }
@@ -357,9 +358,12 @@ final class StatusItemController {
     /// Decide by pointer location, never by which window the event landed in. The
     /// first click into an inactive accessory app arrives as a global event before
     /// the control sees it, and closing on that would dismiss the panel under the
-    /// click. A click on the status item is left to the button action, which is the
+    /// click. A click on the status item is left to the click overlay, which is the
     /// toggle.
     private func closeIfPointerOutside() {
+        // The Clear all question hangs off the panel as a sheet and can reach past its
+        // frame. A click on one of its buttons is not an outside click.
+        guard panel.attachedSheet == nil else { return }
         let pointer = NSEvent.mouseLocation
         if panel.frame.contains(pointer) { return }
         if let button = statusItem.button,
@@ -400,7 +404,6 @@ private final class StatusItemClickOverlay: NSView {
     private static let doubleClickWindow: TimeInterval = 0.5
     /// Movement below this is hand jitter on a click, not a drag.
     private static let dragSlop: CGFloat = 4
-    private static let swipeDistance: CGFloat = 12
 
     override func mouseDown(with event: NSEvent) {
         onSawMouseDown?(event.timestamp)
@@ -485,17 +488,17 @@ private final class StatusItemClickOverlay: NSView {
         // A drag that starts on our own status item belongs to us, and only the local
         // monitor sees it.
         let globalMoved = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDragged]) { [weak self] _ in
-            Task { @MainActor in self?.dragMoved() }
+            self?.dragMoved()
         }
         let globalEnded = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseUp]) { [weak self] _ in
-            Task { @MainActor in self?.dragEnded() }
+            self?.dragEnded()
         }
         let localMoved = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged]) { [weak self] event in
-            Task { @MainActor in self?.dragMoved() }
+            self?.dragMoved()
             return event
         }
         let localEnded = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseUp]) { [weak self] event in
-            Task { @MainActor in self?.dragEnded() }
+            self?.dragEnded()
             return event
         }
         dragMonitors = [globalMoved, globalEnded, localMoved, localEnded].compactMap { $0 }
@@ -526,10 +529,7 @@ private final class StatusItemClickOverlay: NSView {
             stopDragTracking()
         }
         guard isDragging, let start = dragStart else { return }
-        let point = NSEvent.mouseLocation
-        let dx = abs(point.x - start.x)
-        let dy = start.y - point.y
-        if dy >= Self.swipeDistance, dx < dy {
+        if IslandSwipe.isDownSwipe(from: start, to: NSEvent.mouseLocation) {
             onSwipeDown?()
         }
     }
@@ -555,4 +555,10 @@ private final class StatusItemClickOverlay: NSView {
         lastClickTime = nil
         onTogglePanel?()
     }
+}
+
+/// The badge dot. It sits above the click overlay, so it must let every click through
+/// or the corner of the icon it covers stops answering.
+private final class BadgeDotView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

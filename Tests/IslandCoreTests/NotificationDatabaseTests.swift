@@ -117,7 +117,7 @@ final class NotificationDatabaseTests {
             tracked: [1, 99],
             limit: 200,
             newerQuery: { _, _, _ in throw NotificationDatabase.AccessError.unreadable("newer") },
-            missingQuery: NotificationDatabase.missing
+            missingQuery: { snapshot, ids in try snapshot.missingRecordIDs(from: ids) }
         )
         #expect(read.page.items.map(\.id) == [2, 3, 4])
         #expect(read.newer.isEmpty, "a failed extra adds nothing")
@@ -134,7 +134,7 @@ final class NotificationDatabaseTests {
             deliveredAfter: since,
             tracked: [1, 99],
             limit: 200,
-            newerQuery: NotificationDatabase.newer,
+            newerQuery: { snapshot, date, limit in try snapshot.notifications(deliveredAfter: date, limit: limit) },
             missingQuery: { _, _ in throw NotificationDatabase.AccessError.unreadable("vanished") }
         )
         #expect(read.page.items.map(\.id) == [2, 3, 4])
@@ -151,7 +151,7 @@ final class NotificationDatabaseTests {
             deliveredAfter: .now,
             tracked: [],
             limit: 200,
-            newerQuery: NotificationDatabase.newer,
+            newerQuery: { snapshot, date, limit in try snapshot.notifications(deliveredAfter: date, limit: limit) },
             missingQuery: { _, _ in
                 Issue.record("the vanished query must not run with an empty queue")
                 return []
@@ -160,6 +160,38 @@ final class NotificationDatabaseTests {
         #expect(read.page.items.count == 4)
         #expect(read.vanished.isEmpty)
         #expect(!read.vanishedFailed)
+    }
+
+    @Test("One snapshot answers every question a reopen asks")
+    func oneSnapshotAnswersTheReopen() throws {
+        // The watcher's reopen asks for the newest id, the parser health and a read. All
+        // three come from one copy of the store.
+        try database.withSnapshot { snapshot in
+            #expect(try snapshot.maxRecordID() == 4)
+            let health = try snapshot.health()
+            #expect(health.rawRecords == 4)
+            #expect(health.parsedRecords == 4)
+            #expect(health.presentedRecords == 3)
+            let read = try snapshot.read(after: 4, deliveredAfter: .now, tracked: [4, 99])
+            #expect(read.page.items.isEmpty)
+            #expect(read.vanished == [99])
+        }
+    }
+
+    @Test("Permission and missing errors are read at any depth")
+    func accessErrorsAreReadAtAnyDepth() {
+        let posixDenied = NSError(domain: NSPOSIXErrorDomain, code: Int(EPERM))
+        let cocoaDenied = NSError(
+            domain: NSCocoaErrorDomain,
+            code: NSFileReadUnknownError,
+            userInfo: [NSUnderlyingErrorKey: posixDenied]
+        )
+        #expect(NotificationDatabase.isPermissionDenied(cocoaDenied))
+        #expect(NotificationDatabase.isPermissionDenied(NSError(domain: NSCocoaErrorDomain, code: NSFileReadNoPermissionError)))
+        #expect(!NotificationDatabase.isPermissionDenied(NSError(domain: NSCocoaErrorDomain, code: Int(EPERM))),
+                "a Cocoa error whose code happens to equal EPERM is not a POSIX denial")
+        #expect(NotificationDatabase.isMissingFile(NSError(domain: NSCocoaErrorDomain, code: NSFileReadNoSuchFileError)))
+        #expect(!NotificationDatabase.isMissingFile(posixDenied))
     }
 
     @Test("A missing store is reported as missing")
@@ -251,7 +283,7 @@ final class NotificationDatabaseTests {
         let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
         sqlite3_bind_int64(statement, 1, appID)
         sqlite3_bind_text(statement, 2, "uuid-\(date)", -1, transient)
-        data.withUnsafeBytes { buffer in
+        _ = data.withUnsafeBytes { buffer in
             sqlite3_bind_blob(statement, 3, buffer.baseAddress, Int32(data.count), transient)
         }
         sqlite3_bind_double(statement, 4, date)
