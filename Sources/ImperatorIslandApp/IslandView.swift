@@ -187,10 +187,14 @@ struct QueueList: View {
     let model: IslandModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// The band at the bottom that belongs to Clear all: the gap above it, the button and
+    /// the air under it. Rows have faded to nothing by the top of this band, and the last
+    /// row comes to rest just above it when the list is scrolled to the end.
+    private var buttonBand: CGFloat { IslandLayout.clearAllBand + IslandLayout.clearAllGap }
+
     var body: some View {
-        // The button sits over the bottom band of the list instead of under it. The
-        // rows keep room below the last one, so nothing readable ends up behind it and
-        // the island does not grow a footer's worth of height.
+        // The button floats over the bottom of the list. The rows reach under it but are
+        // invisible there: each one has faded to opacity 0 before the band starts.
         ZStack(alignment: .top) {
             rows
 
@@ -207,15 +211,14 @@ struct QueueList: View {
 
             // Nothing to clear, nothing to press: an empty list carries no button.
             if !model.rows.isEmpty {
-            VStack {
-                Spacer(minLength: 0)
-                ClearAllButton(state: model.clearState) {
-                    // No question first: the rows go at once.
-                    model.requestClearAll()
+                VStack {
+                    Spacer(minLength: 0)
+                    ClearAllButton(state: model.clearState) {
+                        // No question first: the rows go at once.
+                        model.requestClearAll()
+                    }
+                    .padding(.bottom, IslandLayout.clearAllBand - IslandLayout.clearAllButtonHeight)
                 }
-                .frame(maxWidth: 160)
-                .padding(.bottom, 6)
-            }
             }
         }
         // The list reaches up to the bottom edge of the menu bar and is cut there. The first
@@ -231,13 +234,20 @@ struct QueueList: View {
                 VStack(spacing: IslandLayout.rowSpacing) {
                     // Measured once per pass: the open row is measured from its text, and
                     // asking per row measured it once for every row in the list.
-                    let heights = model.rowHeights
+                    let layout = model.listLayout
+                    let heights = layout.heights
+                    let buttonTop = layout.height + IslandMetrics.topMargin - IslandLayout.clearAllBand
+                    let scrolls = layout.scrolls
                     ForEach(Array(model.rows.enumerated()), id: \.element.id) { index, row in
                         let height = index < heights.count ? heights[index] : IslandLayout.queueRowHeight
                         QueueRow(item: row, detail: model.detailRowID == row.id, height: height) {
                             model.openRow(row)
                         }
-                        .modifier(EdgeFadeRow(viewportHeight: model.listHeight + IslandMetrics.topMargin, rowHeight: height))
+                        .modifier(EdgeFadeRow(
+                            buttonTop: buttonTop,
+                            rowHeight: height,
+                            scrolls: scrolls
+                        ))
                         .transition(
                             AnyTransition.asymmetric(
                                 insertion: AnyTransition.move(edge: .top).combined(with: .opacity),
@@ -253,7 +263,7 @@ struct QueueList: View {
                     }
                 }
                 .padding(.top, IslandMetrics.topMargin)
-                .padding(.bottom, IslandLayout.listBottomInset)
+                .padding(.bottom, model.rows.isEmpty ? 0 : buttonBand)
                 .frame(maxWidth: .infinity, alignment: .top)
         }
         .frame(height: model.listHeight + IslandMetrics.topMargin)
@@ -277,31 +287,34 @@ struct QueueList: View {
 
 }
 
-/// Fades a row by where it sits in the list. Liquid Glass is composited by the window
-/// server and ignores a SwiftUI mask, so a mask over the rows faded their text and left
-/// the glass cut at the edge. Opacity is applied to the row itself, which takes the glass
-/// with it. A row is clear before the Clear all band starts at the bottom. At the top it
-/// is cut by the menu bar's edge and does not fade.
+/// Fades a row to nothing before it reaches Clear all. Liquid Glass is composited by the
+/// window server and ignores a SwiftUI mask, so a mask over the rows faded their text and
+/// left the glass cut at the edge. Opacity is applied to the row itself, which takes the
+/// glass with it. A row is whole while its bottom is more than `fadeLength` above the
+/// button, and at opacity 0 once its bottom reaches the button's top, so no row is ever
+/// visible behind the button. The fade is as long as the gap above the button, so with
+/// the list at its full height the chosen number of rows are whole at the top
+/// of the scroll and at the bottom of it. At the top the list is cut by the menu bar's edge.
 private struct EdgeFadeRow: ViewModifier {
     nonisolated static let space = "listViewport"
-    let viewportHeight: CGFloat
+    /// Where the button's top edge is, measured from the top of the list.
+    let buttonTop: CGFloat
     let rowHeight: CGFloat
+    /// A list that fits has nothing to fade: every row stays whole above the button.
+    let scrolls: Bool
     @State private var minY: CGFloat = 0
 
     private var opacity: Double {
-        // Gone before any part of the row reaches the Clear all band: the row's glass and
-        // the button's glass are separate layers and the row's lands on top of the button.
-        let bottomLimit = viewportHeight - IslandLayout.clearAllBand - rowHeight
-        let fadeIn = IslandLayout.listFadeHeight + 8
-        let bottom = (bottomLimit - minY) / fadeIn
-        // No fade at the top: rows are cut by the menu bar's edge, where the list ends.
-        return Double(max(0, min(1, bottom)))
+        guard scrolls else { return 1 }
+        let fadeLength = IslandLayout.clearAllGap
+        let maxY = minY + rowHeight
+        return Double(max(0, min(1, (buttonTop - maxY) / max(1, fadeLength))))
     }
 
     func body(content: Content) -> some View {
         content
             .opacity(opacity)
-            // A row that has faded out must not take clicks in the band beside Clear all.
+            // A row that has faded out must not take clicks.
             .allowsHitTesting(opacity > 0.05)
             .onGeometryChange(for: CGRect.self) { proxy in
                 proxy.frame(in: .named(Self.space))
@@ -457,9 +470,10 @@ private struct ClearAllButton: View {
     }
 }
 
-/// The one button in the list: plain glass like the rows, with no tint, so it is not
-/// red at rest or when pressed. A glass effect that is not interactive, and the plain
-/// button style, because the system's glass button styles bring a hover and press effect.
+/// The one button in the list: the same Liquid Glass as the rows and the same 12 pt padding
+/// around its text, but only as wide as its words. Not tinted red, at rest or pressed. A
+/// glass effect that is not interactive, and the plain button style, because the system's
+/// glass button styles bring a hover and press effect.
 private struct CapsuleButton: View {
     let title: String
     let action: () -> Void
@@ -470,11 +484,10 @@ private struct CapsuleButton: View {
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(Color.white)
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .glassEffect(.regular, in: Capsule(style: .continuous))
+                // Twice the banner padding at the sides, the banner padding above and below.
+                .padding(.horizontal, 2 * IslandLayout.bannerPadding)
+                .padding(.vertical, IslandLayout.bannerPadding)
+                .modifier(BannerGlass(radius: IslandLayout.clearAllButtonHeight / 2))
                 .contentShape(Capsule(style: .continuous))
         }
         .buttonStyle(.plain)

@@ -69,11 +69,11 @@ No real scroll has been tried yet, so the scroll path is unconfirmed too. Watch 
 
 ## The notification list
 
-The list shows what is queued and what the island has already shown. It keeps the last 20 shown entries, newest first, so the gesture has something to open after a pill has collapsed. Opening an entry opens its app and drops the entry; Clear all drops everything, after a question.
+The list shows what is queued and what the island has already shown. It keeps the last 20 shown entries, newest first, so the gesture has something to open after a pill has collapsed. Opening an entry opens its app and drops the entry; Clear all drops everything at once.
 
-A notification shows as an iPhone style banner: the app icon at 32 pt, a bold headline with its age at the right, and up to two lines of text under it (the subtitle and body as one run, cut with an ellipsis). Every banner and every row is real Liquid Glass (`.clear` with a light dark tint). macOS draws that glass with its lit, refracting look only while the app is the active app; with another app in front it draws a flatter variant, and an island cannot change that without taking keyboard focus. The list sits outside the glass container so each row can fade by its own opacity at the bottom, and a row is gone before it reaches the Clear all button. At the top the list is cut at the menu bar's lower edge. Every banner and row is 356 points wide. There is no blurred background behind the list. Reduce Transparency is honoured by the system glass.
+A notification shows as an iPhone style banner: the app icon at 32 pt, a bold headline with its age at the right, and up to two lines of text under it (the subtitle and body as one run, cut with an ellipsis). Every banner and every row is real Liquid Glass (`.clear` with a light dark tint). macOS draws that glass with its lit, refracting look only while the app is the active app; with another app in front it draws a flatter variant, and an island cannot change that without taking keyboard focus. The list sits outside the glass container so each row can fade by its own opacity at the bottom, and a row is gone before it reaches the Clear all button, which floats over the bottom of the list in the same glass, as wide as its words. With fewer pills than the Max pills setting the list shows them all and Clear all sits right under the last one. At the top the list is cut at the menu bar's lower edge. Every banner and row is 356 points wide. There is no blurred background behind the list. Reduce Transparency is honoured by the system glass.
 
-The list opens even when it has nothing to show, with the line `No notifications` and no Clear all button. Closing it does not replay the old entries as pills.
+The list opens even when it has nothing to show, with `No notifications` in a glass island the size of a row and no Clear all button. Closing it does not replay the old entries as pills.
 
 ## Clear all
 
@@ -91,6 +91,7 @@ The button at the bottom of the queue clears the whole notification centre, not 
 One page, no tabs.
 
 - Keep on screen: 1, 2, 3, 4 or 5 seconds.
+- Max pills: 4, 6, 8, 10 or 12 (default 8). The list shows this many pills at once and scrolls past that; with fewer pills it shows them all without scrolling. A change applies the next time the list opens.
 - Open at Login.
 - Updates: a daily check of the latest GitHub release, Check Now, and a Download link. The one request sends only the app name and version.
 - Access: Full Disk Access state, a button to open that pane, and Check again.

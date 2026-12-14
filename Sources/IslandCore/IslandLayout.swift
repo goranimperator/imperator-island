@@ -29,34 +29,32 @@ public enum IslandLayout {
     public static let queueRowHeight: CGFloat = 56
     /// Air between two notification capsules in the list.
     public static let rowSpacing: CGFloat = 6
-    /// The band at the bottom of the list where rows fade out instead of being cut.
-    public static let listFadeHeight: CGFloat = 32
-    /// The band at the top, where a row sliding out is softened toward the menu bar.
-    /// Short on purpose: the first row starts right at the top, so a full band would dim
-    /// it whenever the list sits at its top.
-    public static let listTopFadeHeight: CGFloat = 12
-    /// The Clear all button's own height plus the air under it, measured from the bottom
-    /// of the list. Rows must be fully faded before this band starts, or they are read
-    /// through the button.
-    public static let clearAllBand: CGFloat = 31
-    /// Room under the last row in the scroll content: the fade plus the button's band, so
-    /// the last row can come fully clear of both at the end of the scroll.
-    public static let listBottomInset: CGFloat = clearAllBand + listFadeHeight
-    /// Everything the list draws besides its rows: padding, the gap and the Clear all
-    /// button. Only used to size the window before the list has ever been measured.
-    public static let listChromeHeight: CGFloat = 64
-    /// One line of text when the list has nothing to show. The gesture still opens the
-    /// island, so it has to be tall enough to say so.
-    public static let emptyListHeight: CGFloat = 44
-    /// Everything the list draws under the rows: the short top fade, the bottom fade and
-    /// the band the Clear all button floats over. The list is sized as rows plus this,
-    /// or the first rows sit inside the fades and read as ghosts.
-    public static let listBandHeight: CGFloat = listTopFadeHeight + listFadeHeight + clearAllBand
+    /// The line height of the 12 pt semibold Clear all label, in points.
+    private static let clearAllLineHeight: CGFloat = 15
+    /// The Clear all button's height: one 12 pt line of text with the banner padding above
+    /// and below it.
+    public static let clearAllButtonHeight: CGFloat = clearAllLineHeight + 2 * bannerPadding
+    /// The Clear all button plus 6 pt of air under it, measured from the bottom of the list.
+    /// Rows must be fully faded before this band starts, or they are read through the button.
+    public static let clearAllBand: CGFloat = clearAllButtonHeight + 6
+    /// Air between the last row and Clear all. Twice the gap between two rows: at the same gap the button read as another row.
+    public static let clearAllGap: CGFloat = 12
+    /// The rows the list shows at once unless the user chooses another number.
+    public static let defaultVisibleRows = 8
+    /// The numbers of rows Settings offers.
+    public static let visibleRowChoices = [4, 6, 8, 10, 12]
 
-    /// The list is as tall as its rows, up to half the screen it sits on.
-    public static func listHeight(rowCount: Int, maxHeight: CGFloat) -> CGFloat {
-        let content = CGFloat(max(rowCount, 1)) * queueRowHeight
-        return min(max(0, maxHeight), content)
+    /// A stored number of rows that is not one of the choices falls back to the default.
+    public static func clampVisibleRows(_ rows: Int) -> Int {
+        visibleRowChoices.contains(rows) ? rows : defaultVisibleRows
+    }
+
+    /// The tallest the list gets for a number of rows: that many rows with their gaps, then
+    /// the gap, Clear all and the air under it. At this height that many rows are whole at
+    /// either end of the scroll.
+    public static func maxListHeight(visibleRows rows: Int) -> CGFloat {
+        let count = CGFloat(max(1, rows))
+        return count * queueRowHeight + (count - 1) * rowSpacing + clearAllBand + clearAllGap
     }
 
     /// Icon, gap and the two paddings of a list row, so the text width is known.

@@ -1,4 +1,5 @@
 import Foundation
+import IslandCore
 import Observation
 
 /// The settings the island reads. Stored in `UserDefaults` so every read sees the
@@ -11,12 +12,23 @@ final class AppSettings {
 
     enum Keys {
         static let displaySeconds = "displaySeconds"
+        static let visibleRows = "visibleRows"
     }
 
     static let allowedSeconds = 1...5
 
     static func clamp(_ seconds: Int) -> Int {
         min(allowedSeconds.upperBound, max(allowedSeconds.lowerBound, seconds))
+    }
+
+    /// How many pills the list shows before it scrolls. One of `IslandLayout.visibleRowChoices`.
+    var visibleRows: Int {
+        get { rows }
+        set {
+            let clamped = IslandLayout.clampVisibleRows(newValue)
+            rows = clamped
+            defaults.set(clamped, forKey: Keys.visibleRows)
+        }
     }
 
     /// How long the notification stays on screen before the island collapses.
@@ -32,10 +44,12 @@ final class AppSettings {
 
     private let defaults: UserDefaults
     private var seconds: Int
+    private var rows: Int
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         let storedSeconds = defaults.object(forKey: Keys.displaySeconds) as? Int
         self.seconds = Self.clamp(storedSeconds ?? 3)
+        self.rows = IslandLayout.clampVisibleRows(defaults.object(forKey: Keys.visibleRows) as? Int ?? IslandLayout.defaultVisibleRows)
     }
 }

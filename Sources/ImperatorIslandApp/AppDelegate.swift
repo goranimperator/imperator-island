@@ -41,9 +41,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
 
         let model = IslandModel()
-        let island = IslandController(model: model) { [weak self] in
-            self?.settings.displaySeconds ?? 3
-        }
+        let island = IslandController(
+            model: model,
+            displaySeconds: { [weak self] in self?.settings.displaySeconds ?? 3 },
+            visibleRows: { [weak self] in self?.settings.visibleRows ?? IslandLayout.defaultVisibleRows }
+        )
         model.onChange = { [weak self, weak island] in
             island?.reactToModel()
             self?.queueChanged()

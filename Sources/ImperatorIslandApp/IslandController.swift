@@ -218,6 +218,7 @@ final class IslandController {
     private let content: IslandContentView
     private let model: IslandModel
     private let displaySeconds: () -> Int
+    private let visibleRows: () -> Int
     /// Every event monitor the island uses, alive only while the island is on screen. A
     /// global monitor wakes the app for each matching event anywhere on the Mac, and the
     /// mouse moves constantly, so nothing here may outlive the island.
@@ -287,6 +288,9 @@ final class IslandController {
         /// An opened row is taller than a closed one, so which row is open belongs in
         /// the key too.
         let detailRow: Int64?
+        /// The cap from the Max pills setting: the same rows under another cap are another
+        /// height.
+        let maxHeight: CGFloat
     }
 
     private var heightCache: (key: MeasurementKey, height: CGFloat)?
@@ -306,14 +310,15 @@ final class IslandController {
         let expanded = model.phase == .expanded
         guard let item = model.item else {
             guard expanded else { return IslandMetrics.collapsedHeight }
-            return measuredContentHeight(fallback: IslandLayout.listChromeHeight + IslandLayout.emptyListHeight)
+            return measuredContentHeight(fallback: IslandLayout.queueRowHeight + IslandMetrics.topMargin + 12)
         }
         let key = MeasurementKey(
             itemId: item.id,
             expanded: expanded,
             width: targetWidth,
             rowCount: expanded ? model.rows.count : 1,
-            detailRow: expanded ? model.detailRowID : nil
+            detailRow: expanded ? model.detailRowID : nil,
+            maxHeight: expanded ? model.listMaxHeight : 0
         )
         if let cache = heightCache, cache.key == key { return cache.height }
         let height = measuredContentHeight(fallback: expanded ? 180 : IslandMetrics.collapsedHeight)
@@ -331,9 +336,10 @@ final class IslandController {
         return ceil(height)
     }
 
-    init(model: IslandModel, displaySeconds: @escaping () -> Int) {
+    init(model: IslandModel, displaySeconds: @escaping () -> Int, visibleRows: @escaping () -> Int) {
         self.model = model
         self.displaySeconds = displaySeconds
+        self.visibleRows = visibleRows
         self.panel = IslandPanel(
             contentRect: NSRect(x: 0, y: 0, width: IslandMetrics.collapsedWidth, height: IslandMetrics.collapsedHeight),
             styleMask: [.borderless, .nonactivatingPanel],
@@ -461,7 +467,13 @@ final class IslandController {
         closeTask = nil
         let desiredWidth = targetWidth
         if model.phase == .expanded {
-            model.listMaxHeight = 0.5 * (currentScreen?.visibleFrame.height ?? 900)
+            // As many rows as Settings says, whatever the screen: the cap is the layout's, and
+            // the screen only limits it when that many rows would not fit under the menu bar.
+            let screenRoom = (currentScreen?.visibleFrame.height ?? 900) - 80
+            model.listMaxHeight = max(
+                IslandLayout.maxListHeight(visibleRows: 1),
+                min(IslandLayout.maxListHeight(visibleRows: visibleRows()), screenRoom)
+            )
         }
         let desiredHeight = targetHeight
         let expandedNow = model.phase == .expanded
@@ -546,7 +558,7 @@ final class IslandController {
             // Collapsing: the list is gone from the model, so its last measured height
             // is what the window must still hold while the content shrinks.
             expandedHeight = lastExpandedHeight
-                ?? (IslandLayout.listHeight(rowCount: model.rows.count, maxHeight: model.listMaxHeight) + IslandLayout.listChromeHeight)
+                ?? (model.listHeight + IslandMetrics.topMargin + 12)
         }
         let expanded = CGSize(
             width: IslandLayout.listWidth,
@@ -999,14 +1011,7 @@ final class IslandController {
     /// on every tick than the layer's presentation value.
     private var entryEndsAt: Date?
 
-    private var listIsScrollable: Bool {
-        guard model.phase == .expanded else { return false }
-        let heights = model.rowHeights.reduce(0, +)
-        let gaps = CGFloat(max(0, model.rowHeights.count - 1)) * IslandLayout.rowSpacing
-        // The list is as tall as its rows plus the bands, up to listMaxHeight, so it only
-        // scrolls once those together pass the cap.
-        return heights + gaps + IslandLayout.listBandHeight > model.listMaxHeight
-    }
+    private var listIsScrollable: Bool { model.phase == .expanded && model.listScrolls }
 
     /// Which row the pointer is over in the open list, walking the same heights the
     /// rows draw with, and the gap between them. It does not know the scroll offset, so on a

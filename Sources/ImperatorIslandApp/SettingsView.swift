@@ -43,6 +43,24 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
 
+                    HStack(spacing: 10) {
+                        Text("Max pills")
+                            .font(.system(size: 13))
+                        Spacer(minLength: 0)
+                        Picker("Max pills", selection: $settings.visibleRows) {
+                            ForEach(IslandLayout.visibleRowChoices, id: \.self) { rows in
+                                Text("\(rows)").tag(rows)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(width: 220)
+                    }
+                    Text("The list shows this many pills at once. With more, it scrolls; with fewer, all of them show and the list does not scroll.")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
                     HStack {
                         LaunchAtLoginToggle()
                         Spacer(minLength: 0)

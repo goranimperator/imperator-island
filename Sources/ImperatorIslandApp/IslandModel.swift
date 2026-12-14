@@ -112,11 +112,29 @@ final class IslandModel {
         guard !heights.isEmpty else {
             return min(listMaxHeight, IslandLayout.queueRowHeight)
         }
-        let total = heights.reduce(0, +)
+        return min(listMaxHeight, Self.contentHeight(of: heights))
+    }
+
+    /// The rows with their gaps, the gap above Clear all and the button's band: what the
+    /// list needs to show everything without scrolling.
+    private static func contentHeight(of heights: [CGFloat]) -> CGFloat {
         let gaps = CGFloat(max(0, heights.count - 1)) * IslandLayout.rowSpacing
-        // Rows plus the fade and button band. Sizing the list to the rows alone put the
-        // first row inside the bottom fade, where it read as a ghost.
-        return min(listMaxHeight, total + gaps + IslandLayout.listBandHeight)
+        return heights.reduce(0, +) + gaps + IslandLayout.clearAllBand + IslandLayout.clearAllGap
+    }
+
+    /// True when the rows plus the button are taller than the cap, so the list scrolls and
+    /// its rows fade out before the Clear all band.
+    var listScrolls: Bool { listLayout.scrolls }
+
+    /// Row heights, list height and whether it scrolls, from one measurement of the rows,
+    /// for a view that needs all three in the same layout pass.
+    var listLayout: (heights: [CGFloat], height: CGFloat, scrolls: Bool) {
+        let heights = rowHeights
+        guard !heights.isEmpty else {
+            return (heights, min(listMaxHeight, IslandLayout.queueRowHeight), false)
+        }
+        let content = Self.contentHeight(of: heights)
+        return (heights, min(listMaxHeight, content), content > listMaxHeight)
     }
 
     /// A swipe down on an opened list. The row under the pointer opens or closes; a
