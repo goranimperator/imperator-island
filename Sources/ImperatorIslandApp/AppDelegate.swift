@@ -142,6 +142,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 exit(0)
             }
         }
+        if arguments.contains("--samples") {
+            // Twenty made-up notifications with real app icons, in memory only: nothing is
+            // written to the store. They sit beside whatever the reader finds, and Clear all
+            // removes them from the list as it does the real ones, and clears the real store.
+            for (index, sample) in GalleryWindow.samples.enumerated().reversed() {
+                model.present(
+                    IslandNotification(
+                        id: syntheticID(),
+                        bundleIdentifier: sample.0,
+                        title: sample.2,
+                        subtitle: sample.3,
+                        body: sample.4,
+                        deliveredAt: Date(timeIntervalSinceNow: Double(-index) * 420)
+                    ),
+                    appName: sample.1
+                )
+            }
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1))
+                self.model?.expand()
+            }
+        }
+        if arguments.contains("--gallery") {
+            GalleryWindow.show()
+        }
         if arguments.contains("--probe-morph") {
             runMorphProbe()
         }

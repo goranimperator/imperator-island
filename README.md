@@ -26,7 +26,7 @@ The pill appears by itself. Click it to open the sender, double click it for the
 
 1. macOS writes each delivered notification to a store on disk.
 2. The app checks that store every two seconds, and sooner when its files change, and picks up whatever is new.
-3. The pill fades in at 200 points wide and 10 points above its resting place, then grows to its full width and drops into place. It carries the sending app's icon on the left and as much of the title and summary as fits beside it, capped at 300 points, with an ellipsis where the text runs out.
+3. The banner fades in at 300 points wide and 10 points above its resting place, then grows to its full width of 356 points and drops into place. It carries the sending app's icon on the left, a bold headline with its age, and up to two lines of text, with an ellipsis where the text runs out.
 4. It collapses on its own after 1 to 5 seconds, set in Settings. The entry and the exit each take 0.30 s. The pill leaves the way it came: it shrinks back to 200 points wide, lifts 10 points and fades out. The hold starts once the pill has finished expanding.
 5. A click on the pill opens the app that sent the notification.
 6. A swipe down on the pill is meant to open a preview with the full text and an Open app button, and a swipe up to dismiss. Both are wired and unit tested in the direction math, but no real gesture has confirmed them yet.
@@ -71,7 +71,7 @@ No real scroll has been tried yet, so the scroll path is unconfirmed too. Watch 
 
 The list shows what is queued and what the island has already shown. It keeps the last 20 shown entries, newest first, so the gesture has something to open after a pill has collapsed. Opening an entry opens its app and drops the entry; Clear all drops everything, after a question.
 
-Each row is a Liquid Glass capsule over a blurred backdrop that fades out at its edges. The backdrop is a window of its own under the pills, so it stays behind the menu bar's icons. Reduce Transparency is honoured by the system materials.
+A notification shows as an iPhone style banner: the app icon at 32 pt, a bold headline with its age at the right, and up to two lines of text under it (the subtitle and body as one run, cut with an ellipsis). Every banner and every row is real Liquid Glass (`.clear` with a light dark tint). macOS draws that glass with its lit, refracting look only while the app is the active app; with another app in front it draws a flatter variant, and an island cannot change that without taking keyboard focus. The list sits outside the glass container so each row can fade by its own opacity at the bottom, and a row is gone before it reaches the Clear all button. At the top the list is cut at the menu bar's lower edge. Every banner and row is 356 points wide. There is no blurred background behind the list. Reduce Transparency is honoured by the system glass.
 
 The list opens even when it has nothing to show, with the line `No notifications` and no Clear all button. Closing it does not replay the old entries as pills.
 

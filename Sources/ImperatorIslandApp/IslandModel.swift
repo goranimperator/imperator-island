@@ -94,7 +94,7 @@ final class IslandModel {
     /// Height of every row as drawn. An opened row is measured from its own text, the
     /// rest are the fixed row height.
     var rowHeights: [CGFloat] {
-        let textWidth = max(0, contentWidth - 68)
+        let textWidth = max(0, contentWidth - IslandLayout.rowTextInset)
         return rows.map { row in
             guard row.id == detailRowID else { return IslandLayout.queueRowHeight }
             return IslandLayout.detailRowHeight(
@@ -110,7 +110,7 @@ final class IslandModel {
         // and this property is read from layout.
         let heights = rowHeights
         guard !heights.isEmpty else {
-            return min(listMaxHeight, IslandLayout.emptyListHeight + IslandLayout.listBandHeight)
+            return min(listMaxHeight, IslandLayout.queueRowHeight)
         }
         let total = heights.reduce(0, +)
         let gaps = CGFloat(max(0, heights.count - 1)) * IslandLayout.rowSpacing

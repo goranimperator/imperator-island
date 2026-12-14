@@ -2,64 +2,35 @@ import AppKit
 import Foundation
 
 /// Geometry that depends on the text being shown. The controller measures the real
-/// pill offscreen; these values are the clamp and the fallback when a measurement
-/// fails, so a probe can never leave the capsule narrower than its contents.
+/// banner; every banner and every list row share one width.
 public enum IslandLayout {
-    public static let collapsedMinWidth: CGFloat = 156
-    /// Hard cap. Anything longer is cut with an ellipsis, so the capsule never grows
-    /// past a corner of the screen whatever a sender puts in a notification.
-    public static let collapsedMaxWidth: CGFloat = 300
-    /// Below the collapsed cap on purpose: the preview is the island too, so it can
-    /// never be wider than the cap, and a short pill would otherwise expand to more
-    /// than its own limit.
-    public static let expandedMinWidth: CGFloat = 280
+    private static let bodyFontSize: CGFloat = 12
+    /// The app icon on a banner, and in a list row: the same size in both.
+    public static let bannerIconSize: CGFloat = 32
+    /// A rounded rectangle, not a capsule, like an iPhone banner.
+    public static let bannerCorner: CGFloat = 20
+    public static let bannerPadding: CGFloat = 12
+    public static let bannerGap: CGFloat = 10
+    /// Height of a banner with a headline and two lines under it.
+    public static let bannerMaxHeight: CGFloat = 72
 
-    private static let titleFontSize: CGFloat = 12
-    private static let bodyFontSize: CGFloat = 11
-    /// Icon slot, the gap after it and the two horizontal paddings.
-    private static let chrome: CGFloat = 50
+    /// One width for the single island and for every list row, so opening the list never
+    /// changes how wide a banner is. Text is cut with an ellipsis instead of widening it.
+    public static let bannerWidth: CGFloat = 356
 
-    public static func clampWidth(_ width: CGFloat) -> CGFloat {
-        min(collapsedMaxWidth, max(collapsedMinWidth, ceil(width)))
-    }
-
-    /// Title and summary are stacked, so the wider of the two sets the width. Adding
-    /// both would reserve room for text that sits under the other line.
-    public static func collapsedWidth(title: String, summary: String) -> CGFloat {
-        let titleFont = NSFont.systemFont(ofSize: titleFontSize, weight: .semibold)
-        let bodyFont = NSFont.systemFont(ofSize: bodyFontSize)
-        let titleWidth = (NotificationText.clippedTitle(title) as NSString)
-            .size(withAttributes: [.font: titleFont]).width
-        let bodyWidth = (NotificationText.summary(summary) as NSString)
-            .size(withAttributes: [.font: bodyFont]).width
-        return clampWidth(max(titleWidth, bodyWidth) + chrome)
-    }
-
-    public static func expandedWidth(collapsedWidth: CGFloat) -> CGFloat {
-        min(collapsedMaxWidth, max(expandedMinWidth, collapsedWidth + 16))
-    }
+    /// The list window: a row is a banner wide, with `listPadding` of air on each side.
+    public static let listPadding: CGFloat = 12
+    public static let listWidth: CGFloat = bannerWidth + 2 * listPadding
 
     // MARK: - Queue list
 
     /// One row of the queue list. Fixed, so every row is exactly as tall as its
     /// neighbour and the list height can be known before it is laid out.
-    public static let queueRowHeight: CGFloat = 40
+    public static let queueRowHeight: CGFloat = 56
     /// Air between two notification capsules in the list.
     public static let rowSpacing: CGFloat = 6
     /// The band at the bottom of the list where rows fade out instead of being cut.
     public static let listFadeHeight: CGFloat = 32
-    /// How far the blurred ground behind the list takes to fade out at its left and
-    /// right edges, and at its bottom edge, in points.
-    public static let backdropSideFade: CGFloat = 36
-    /// The fade at the top, where the blur meets the menu bar. It ends where the first row
-    /// starts, so the blur is already gone by the time it would be cut off by the bar.
-    public static let backdropTopFade: CGFloat = 17
-    /// Corner radius of the blurred ground. Large, so the blur reads as a soft oval around
-    /// the pills and not as a rectangle with feathered edges.
-    public static let backdropCorner: CGFloat = 70
-    /// How much black sits over the blur, 0 to 1. Higher is more opaque.
-    public static let backdropVeil: Double = 0
-    public static let backdropBottomFade: CGFloat = 56
     /// The band at the top, where a row sliding out is softened toward the menu bar.
     /// Short on purpose: the first row starts right at the top, so a full band would dim
     /// it whenever the list sits at its top.
@@ -88,6 +59,11 @@ public enum IslandLayout {
         return min(max(0, maxHeight), content)
     }
 
+    /// Icon, gap and the two paddings of a list row, so the text width is known.
+    public static let rowIconSize: CGFloat = 32
+    public static let rowTextInset: CGFloat = 2 * listPadding + 2 * 12 + rowIconSize + 10
+    public static let rowCorner: CGFloat = 20
+
     /// How tall a row is when its notification is opened in the list: one line of title,
     /// then the body wrapped to at most four lines. The number is measured, not guessed,
     /// so the window and the row can never disagree about how much room the text needs.
@@ -101,7 +77,7 @@ public enum IslandLayout {
             attributes: [.font: bodyFont]
         )
         let bodyHeight = min(maxBody, ceil(rect.height))
-        return max(queueRowHeight, ceil(15 + 2 + bodyHeight + 12))
+        return max(queueRowHeight, ceil(12 + 16 + 2 + bodyHeight + 12))
     }
 
 }

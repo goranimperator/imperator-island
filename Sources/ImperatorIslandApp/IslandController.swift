@@ -291,21 +291,13 @@ final class IslandController {
 
     private var heightCache: (key: MeasurementKey, height: CGFloat)?
 
-    /// Text widths, not an offscreen probe: the pill is flexible now, so its fitting
-    /// size under an unbounded proposal would collapse instead of reporting the ideal
-    /// width. The cap lives in here too, which is what makes a long notification
-    /// truncate instead of widening the capsule.
-    private var measuredCollapsedWidth: CGFloat {
-        guard let item = model.item else { return IslandMetrics.collapsedWidth }
-        return IslandLayout.collapsedWidth(
-            title: item.notification.title,
-            summary: item.notification.summary
-        )
-    }
+    /// Every banner is the same width, so a long notification is cut with an ellipsis
+    /// instead of widening the island.
+    private var measuredCollapsedWidth: CGFloat { IslandLayout.bannerWidth }
 
     private var targetWidth: CGFloat {
         switch model.phase {
-        case .expanded: return IslandLayout.expandedWidth(collapsedWidth: measuredCollapsedWidth)
+        case .expanded: return IslandLayout.listWidth
         default: return measuredCollapsedWidth
         }
     }
@@ -354,87 +346,6 @@ final class IslandController {
         }
         configure()
     }
-
-    /// The blurred ground behind the open list, from the bottom of the menu bar to the
-    /// bottom of the island window. The island window hangs `IslandMetrics.topMargin` below
-    /// the menu bar and cannot draw outside itself, so the blur is a window of its own,
-    /// one surface and not two stacked ones.
-    private lazy var topBlur: NSPanel = makeBlurPanel(veil: true)
-
-    private func makeBlurPanel(veil: Bool) -> NSPanel {
-        let strip = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 10, height: IslandMetrics.topMargin),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        strip.isOpaque = false
-        strip.backgroundColor = .clear
-        strip.hasShadow = false
-        strip.ignoresMouseEvents = true
-        strip.isReleasedWhenClosed = false
-        strip.hidesOnDeactivate = false
-        strip.animationBehavior = .none
-        // Under the menu bar's own contents (level 24) so the icons and menu titles stay
-        // sharp on top of it, and over every ordinary window so it has something to blur.
-        strip.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue - 1)
-        strip.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
-        strip.contentView = NSHostingView(rootView: TopBlurStrip(veil: veil))
-        return strip
-    }
-
-    /// Shows the strip above the island window while the list is open, and hides it
-    /// otherwise. Called wherever the window's frame or the form changes.
-    private func syncTopBlur() {
-        guard panel.isVisible, model.phase == .expanded, !closing else {
-            fadeTopBlur(in: false)
-            return
-        }
-        let frame = panel.frame
-        // From the bottom of the menu bar down to the bottom of the island window. The
-        // bar cuts a blur off hard, so the blur fades out before it gets there.
-        let barBottom = currentScreen.map { $0.frame.maxY - max($0.safeAreaInsets.top, NSStatusBar.system.thickness) }
-            ?? (frame.maxY + IslandMetrics.topMargin)
-        let blurFrame = NSRect(x: frame.minX, y: frame.minY, width: frame.width, height: max(frame.height, barBottom - frame.minY))
-        for blur in blurPanels { blur.setFrame(blurFrame, display: true) }
-        fadeTopBlur(in: true)
-    }
-
-    /// Fades the blur in or out over the island's own 0.30 s, so it leaves with the pills
-    /// and not a beat after them. A window cannot be half ordered out, so the fade is on
-    /// its alpha and the window only leaves the screen once the fade has finished.
-    private func fadeTopBlur(in visible: Bool) {
-        if topBlurTargetVisible == visible { return }
-        topBlurTargetVisible = visible
-        if visible {
-            if !topBlur.isVisible {
-                for blur in blurPanels {
-                    blur.alphaValue = 0
-                    blur.orderFront(nil)
-                }
-            }
-        } else if !topBlur.isVisible {
-            return
-        }
-        let target: CGFloat = visible ? 1 : 0
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = IslandMotion.duration
-            // The curve and length every other part of the island moves on, so the blur
-            // arrives and leaves in step with the pills.
-            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1.0, 0.30, 1.0)
-            context.allowsImplicitAnimation = true
-            for blur in blurPanels { blur.alphaValue = target }
-        } completionHandler: { [weak self] in
-            // AppKit runs the completion on the main thread.
-            MainActor.assumeIsolated {
-                guard let self, !self.topBlurTargetVisible else { return }
-                for blur in self.blurPanels { blur.orderOut(nil) }
-            }
-        }
-    }
-
-    private var topBlurTargetVisible = false
-    private var blurPanels: [NSPanel] { [topBlur] }
 
     private func configure() {
         panel.isFloatingPanel = true
@@ -513,8 +424,6 @@ final class IslandController {
         hoverScale = 1
         entryEndsAt = nil
         panel.ignoresMouseEvents = false
-        topBlurTargetVisible = false
-        for blur in blurPanels { blur.orderOut(nil) }
         panel.orderOut(nil)
         // The layer must not keep the exit state while the panel is down: a later show
         // that forgot to set its own start frame would then draw an invisible island.
@@ -616,7 +525,6 @@ final class IslandController {
         // dragged in from one edge.
         model.contentWidth = desiredWidth
         scheduleSnap(width: desiredWidth, height: desiredHeight)
-        syncTopBlur()
     }
 
     /// The scale that draws the island `IslandMotion.entryStartWidth` points wide, used
@@ -641,7 +549,7 @@ final class IslandController {
                 ?? (IslandLayout.listHeight(rowCount: model.rows.count, maxHeight: model.listMaxHeight) + IslandLayout.listChromeHeight)
         }
         let expanded = CGSize(
-            width: IslandLayout.expandedWidth(collapsedWidth: measuredCollapsedWidth),
+            width: IslandLayout.listWidth,
             height: expandedHeight
         )
         return IslandGeometry.unionSize(collapsed: collapsed, expanded: expanded)
@@ -776,7 +684,6 @@ final class IslandController {
     private func beginClose(dismissing: Bool = false) {
         guard panel.isVisible, !closing else { return }
         closing = true
-        fadeTopBlur(in: false)
         scheduledItemID = nil
         scheduledExpanded = false
         cancelCollapse()
@@ -967,7 +874,7 @@ final class IslandController {
         // tick does not ask Core Animation for the presentation layer every frame.
         let entryDone = entryEndsAt.map { Date.now >= $0 } ?? true
         if model.phase == .collapsed, model.presentScale == 1, !closing, entryDone {
-            let target: CGFloat = inside ? 1.015 : 1
+            let target: CGFloat = inside ? IslandMotion.hoverScale : 1
             if abs(target - hoverScale) > 0.0005 {
                 hoverScale = target
                 content.animateScale(to: target, duration: IslandMotion.duration)
@@ -994,7 +901,10 @@ final class IslandController {
         // A morph sets the frame outright, so a lift still in flight must not fight it.
         panelSlide = nil
         let bounds = screen.frame
-        let size = NSSize(width: max(0, width), height: max(0, height))
+        // The window is a little larger than the island, to the sides and below, so the
+        // hover growth stays inside it. The island is centred and anchored at the top.
+        let slack = IslandMotion.hoverSlack
+        let size = NSSize(width: max(0, width) + 2 * slack, height: max(0, height) + slack)
         let rect = NSRect(
             x: bounds.midX - size.width / 2,
             y: restOriginY(height: size.height) ?? bounds.maxY,
@@ -1011,15 +921,27 @@ final class IslandController {
         // by the narrower window. Forcing the layout here keeps every drawn frame the
         // same width as the content it shows.
         panel.contentView?.layoutSubtreeIfNeeded()
-        syncTopBlur()
+    }
+
+    /// The menu bar's real height on this screen. The visible frame is what the system
+    /// itself keeps clear of the bar, so it follows a taller bar or a notch without a
+    /// guess; the status bar thickness is only the fallback when the bar hides itself or
+    /// something else (a Dock at the top) is what the visible frame is shrunk by.
+    static func menuBarHeight(of screen: NSScreen) -> CGFloat {
+        let reserved = screen.frame.maxY - screen.visibleFrame.maxY
+        if reserved > 0, reserved < 50 { return reserved }
+        return max(screen.safeAreaInsets.top, NSStatusBar.system.thickness)
     }
 
     /// Where the top of the window sits at rest: under the menu bar, `topMargin` below
     /// it. The entry starts `entryLift` above this line.
     private func restOriginY(height: CGFloat) -> CGFloat? {
         guard let screen = currentScreen else { return nil }
-        let topInset = max(screen.safeAreaInsets.top, NSStatusBar.system.thickness)
-        return screen.frame.maxY - topInset - IslandMetrics.topMargin - height
+        let topInset = Self.menuBarHeight(of: screen)
+        // The open list reaches the bar's bottom edge and cuts rows there; its first row is
+        // moved down by padding inside the content instead.
+        let margin = model.phase == .expanded ? 0 : IslandMetrics.topMargin
+        return screen.frame.maxY - topInset - margin - height
     }
 
     /// A window move in progress. This is how the island lifts and drops: a layer
@@ -1054,7 +976,6 @@ final class IslandController {
     private func movePanel(toY y: CGFloat) {
         guard abs(panel.frame.origin.y - y) > 0.01 else { return }
         panel.setFrameOrigin(NSPoint(x: panel.frame.origin.x, y: y))
-        syncTopBlur()
     }
 
     /// True when the list has more rows than fit. A scroll gesture then belongs to the
@@ -1082,21 +1003,25 @@ final class IslandController {
         guard model.phase == .expanded else { return false }
         let heights = model.rowHeights.reduce(0, +)
         let gaps = CGFloat(max(0, model.rowHeights.count - 1)) * IslandLayout.rowSpacing
-        return heights + gaps > model.listMaxHeight
+        // The list is as tall as its rows plus the bands, up to listMaxHeight, so it only
+        // scrolls once those together pass the cap.
+        return heights + gaps + IslandLayout.listBandHeight > model.listMaxHeight
     }
 
     /// Which row the pointer is over in the open list, walking the same heights the
-    /// rows draw with. Nil when the pointer is above the first row or below the last.
+    /// rows draw with, and the gap between them. It does not know the scroll offset, so on a
+    /// scrolled list it names the row as if the list were at its top. Nil when the pointer
+    /// is above the first row or below the last.
     private func rowUnderPointer() -> Int64? {
         guard model.phase == .expanded else { return nil }
-        // The list starts one top padding below the window's top edge.
-        var distance = (panel.frame.maxY - NSEvent.mouseLocation.y) - 10
+        // The first row starts below the bar by the list's top padding.
+        var distance = (panel.frame.maxY - NSEvent.mouseLocation.y) - (IslandMetrics.topMargin)
         guard distance >= 0 else { return nil }
         let heights = model.rowHeights
         let rows = model.rows
         for (index, height) in heights.enumerated() where index < rows.count {
             if distance < height { return rows[index].id }
-            distance -= height
+            distance -= height + IslandLayout.rowSpacing
         }
         return nil
     }

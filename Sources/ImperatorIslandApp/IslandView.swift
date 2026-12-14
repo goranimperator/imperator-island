@@ -3,14 +3,11 @@ import IslandCore
 import Observation
 import SwiftUI
 
-/// Chrome only: black capsule, clipping, tap target. Its height is driven by the
+/// Chrome only: the glass, clipping and the tap target. Its height is driven by the
 /// panel, which is sized from `IslandContent`.
 struct IslandView: View {
     let model: IslandModel
     @State private var measuredHeight: CGFloat = 0
-    /// One namespace for the whole island, so the container can carry the shape from
-    /// pill to list instead of cross fading two unrelated surfaces.
-    @Namespace private var glassNamespace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The motion from the table, or a plain fade when the system asks for less.
@@ -35,43 +32,44 @@ struct IslandView: View {
 
     /// The glass is the chrome now: no black fill behind it. The container is what lets
     /// the form grow from capsule to rounded rectangle as one piece of glass.
+    @ViewBuilder
     private var island: some View {
-        GlassEffectContainer(spacing: IslandGlass.containerSpacing) {
-            IslandContent(model: model)
-                .frame(width: model.contentWidth, alignment: .top)
-                .glassEffectID("island", in: glassNamespace)
-                // The pill is one piece of glass. The list is not: every row is its own
-                // capsule, so the container behind them stays empty and the list reads as
-                // a stack of islands instead of a panel with text in it.
-                .modifier(IslandGlassChrome(shape: shape, enabled: !expanded))
-                .clipShape(shape, enabled: !expanded)
-                .onGeometryChange(for: CGFloat.self) { proxy in
-                    (proxy.size.height * 2).rounded() / 2
-                } action: { height in
-                    // Half point steps: the window is snapped to this value, and a
-                    // radius that follows a fraction of a point only re-enters layout
-                    // for nothing.
-                    if measuredHeight != height { measuredHeight = height }
-                    model.onContentHeight?(height)
-                }
-                // Entry, exit and hover scale the whole island from the top centre in
-                // one layer transform, owned by the hosting view. Doing it here scaled
-                // the content inside a glass that kept its size.
-                // One layer for the whole island. The entry and exit scale is a layer
-                // transform on the hosting view, and the glass effect is composited by
-                // the system: without flattening it here the glass kept its size while
-                // the window vanished, which read as the island blinking out.
-                .compositingGroup()
-                .animation(shapeAnimation, value: expanded)
-                .animation(reduceMotion ? IslandMotion.reduceMotion : IslandMotion.widthChange, value: model.contentWidth)
-                .animation(reduceMotion ? IslandMotion.reduceMotion : IslandMotion.hover, value: model.isPointerInside)
+        // The list's rows are separate glass layers, so they sit outside the glass container
+        // and the flattening group: inside them the system ignored a row's opacity, and the
+        // rows could not fade at the edges of the list.
+        if expanded {
+            islandBody
+        } else {
+            GlassEffectContainer(spacing: IslandGlass.containerSpacing) {
+                islandBody
+                    .compositingGroup()
+            }
         }
+    }
+
+    private var islandBody: some View {
+        IslandContent(model: model)
+            .frame(width: model.contentWidth, alignment: .top)
+            .modifier(IslandGlassChrome(shape: shape, enabled: !expanded))
+            .clipShape(shape, enabled: !expanded)
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                (proxy.size.height * 2).rounded() / 2
+            } action: { height in
+                if measuredHeight != height { measuredHeight = height }
+                model.onContentHeight?(height)
+            }
+            .animation(shapeAnimation, value: expanded)
+            .animation(reduceMotion ? IslandMotion.reduceMotion : IslandMotion.widthChange, value: model.contentWidth)
+            .animation(reduceMotion ? IslandMotion.reduceMotion : IslandMotion.widthChange, value: model.item?.id)
+            .animation(reduceMotion ? IslandMotion.reduceMotion : IslandMotion.hover, value: model.isPointerInside)
     }
 
     /// Capsule for the pill, rounded rectangle for the list, with the radius clamped to
     /// half the height so a short list never gets a corner it cannot hold.
     private var shape: AnyShape {
-        guard expanded else { return AnyShape(Capsule(style: .continuous)) }
+        guard expanded else {
+            return AnyShape(RoundedRectangle(cornerRadius: IslandLayout.bannerCorner, style: .continuous))
+        }
         // The same radius the hit shape uses, so what is drawn and what takes clicks
         // are the same rectangle.
         let radius = max(0, min(IslandHitShape.listCornerRadius, measuredHeight / 2))
@@ -89,51 +87,73 @@ struct AppGlyph: View {
             .resizable()
             .interpolation(.high)
             .frame(width: size, height: size)
+            // A macOS app icon sits in a 1024 grid with the art in the middle 824, so the
+            // icon drawn at `size` shows art about 20 percent smaller, with a margin an
+            // iPhone icon does not have. Scaled up to fill the box; the margin is clear.
+            .scaleEffect(Self.artFill)
+            // An icon that already fills its square would spill past the box once scaled,
+            // so everything is cut to the usual icon outline.
+            .clipShape(RoundedRectangle(cornerRadius: size * 0.225, style: .continuous))
     }
+
+    private static let artFill: CGFloat = 1024.0 / 824.0
 }
 
-/// The whole collapsed pill, padding included, as one view. The panel width is
-/// measured from exactly this view offscreen, so the capsule can never end up
-/// narrower than its own contents and clip the right edge.
+/// The whole collapsed banner, padding included, as one view. The panel height is
+/// measured from exactly this view offscreen.
 ///
 /// The sending app's icon on the left, then as much of the text as the width allows.
-/// Nothing here is fixed to its ideal width: the panel decides the width, capped at
-/// `IslandLayout.collapsedMaxWidth`, and each line ends in an ellipsis when it runs out
-/// of room. A fixed size pill would draw past the capsule instead and get clipped
-/// mid letter.
+/// The width is `IslandLayout.bannerWidth`, and each line ends in an ellipsis when it
+/// runs out of room.
 struct CollapsedPill: View {
     let item: IslandModel.Item
 
     var body: some View {
-        HStack(spacing: 8) {
-            AppGlyph(bundleIdentifier: item.notification.bundleIdentifier, size: 18)
-            VStack(alignment: .leading, spacing: 0) {
-                Text(verbatim: NotificationText.clippedTitle(headerTitle))
-                    .font(.system(size: 12, weight: .semibold))
+        HStack(alignment: .center, spacing: IslandLayout.bannerGap) {
+            AppGlyph(bundleIdentifier: item.notification.bundleIdentifier, size: IslandLayout.bannerIconSize)
+            BannerText(item: item)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, IslandLayout.bannerPadding)
+        .padding(.vertical, 12)
+    }
+}
+
+/// The text of a banner: a bold headline with the age at the right, then the subtitle and
+/// body as one run of at most two lines. Two lines are always used when there is text to
+/// fill them, and one when there is not.
+struct BannerText: View {
+    let item: IslandModel.Item
+
+    var body: some View {
+        let lines = item.notification.lines
+        let headline = lines.headline.isEmpty ? item.appName : lines.headline
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(verbatim: NotificationText.clippedTitle(headline))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Color.white)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                if !summary.isEmpty {
-                    Text(verbatim: NotificationText.summary(summary))
+                Spacer(minLength: 4)
+                // Re-read every half minute, so a list left open does not keep a stale age.
+                TimelineView(.periodic(from: .now, by: 30)) { context in
+                    Text(verbatim: RelativeAge.label(from: item.notification.deliveredAt, now: context.date))
                         .font(.system(size: 11))
-                        .foregroundStyle(Color.white.opacity(0.8))
+                        .foregroundStyle(Color.white.opacity(0.6))
                         .lineLimit(1)
-                        .truncationMode(.tail)
+                        .fixedSize()
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            if !lines.detail.isEmpty {
+                Text(verbatim: lines.detail)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color.white.opacity(0.78))
+                    .lineLimit(2)
+                    .truncationMode(.tail)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-    }
-
-    private var headerTitle: String {
-        let title = item.notification.title
-        return title.isEmpty ? item.appName : title
-    }
-
-    private var summary: String {
-        item.notification.summary
     }
 }
 
@@ -175,11 +195,14 @@ struct QueueList: View {
             rows
 
             if model.rows.isEmpty {
+                // One glass island, the size of a row, so an empty list is still an island.
                 Text("No notifications")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Color.white.opacity(0.65))
-                    .padding(.top, 14)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.8))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: IslandLayout.queueRowHeight)
+                    .modifier(BannerGlass(radius: IslandLayout.rowCorner))
+                    .padding(.top, IslandMetrics.topMargin)
             }
 
             // Nothing to clear, nothing to press: an empty list carries no button.
@@ -195,32 +218,11 @@ struct QueueList: View {
             }
             }
         }
-        .frame(height: model.listHeight)
-        .padding(.horizontal, 12)
-        .padding(.top, 2)
+        // The list reaches up to the bottom edge of the menu bar and is cut there. The first
+        // row starts `topMargin` below the bar through padding inside the scroll content.
+        .frame(height: model.listHeight + IslandMetrics.topMargin)
+        .padding(.horizontal, IslandLayout.listPadding)
         .padding(.bottom, 12)
-    }
-
-    /// A band at each end that fades to clear. It is bound to the viewport, so rows slide
-    /// under it and dissolve instead of being cut. The bottom band is tall enough to
-    /// cover the button, which floats over it.
-    private var edgeFade: some View {
-        VStack(spacing: 0) {
-            // No fade at the top: the first row is the one the user came for, and the
-            // backdrop behind it is what fades, not the row.
-            Rectangle().fill(Color.black)
-                .frame(height: IslandLayout.listTopFadeHeight)
-            Rectangle().fill(Color.black)
-            LinearGradient(
-                colors: [Color.black, Color.black.opacity(0)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .frame(height: IslandLayout.listFadeHeight)
-            // Fully clear under the button: the fade has finished before the button's
-            // own band starts, so no row can be read through it.
-            Color.clear.frame(height: IslandLayout.clearAllBand)
-        }
     }
 
     private var rows: some View {
@@ -235,6 +237,7 @@ struct QueueList: View {
                         QueueRow(item: row, detail: model.detailRowID == row.id, height: height) {
                             model.openRow(row)
                         }
+                        .modifier(EdgeFadeRow(viewportHeight: model.listHeight + IslandMetrics.topMargin, rowHeight: height))
                         .transition(
                             AnyTransition.asymmetric(
                                 insertion: AnyTransition.move(edge: .top).combined(with: .opacity),
@@ -249,14 +252,12 @@ struct QueueList: View {
                         )
                     }
                 }
+                .padding(.top, IslandMetrics.topMargin)
                 .padding(.bottom, IslandLayout.listBottomInset)
                 .frame(maxWidth: .infinity, alignment: .top)
-                // Without this the scroll view cuts its content at the frame edge before
-                // the mask runs, and the cut shows as a hard line in the fade band.
-                .scrollClipDisabled()
         }
-        .frame(height: model.listHeight)
-        .mask(edgeFade)
+        .frame(height: model.listHeight + IslandMetrics.topMargin)
+        .coordinateSpace(name: EdgeFadeRow.space)
         // The opened row is scrolled into view, so a swipe on a row near the fold shows
         // its text instead of leaving it below the edge.
         .onChange(of: model.detailRowID) { _, id in
@@ -276,16 +277,43 @@ struct QueueList: View {
 
 }
 
-/// The glass, and the material behind it on a system without glass. The tint is dark on
-/// purpose: white text on clear glass over a bright photo is the one case the contrast
-/// check fails, and a dark tint is what keeps the text above 4.5:1 there.
+/// Fades a row by where it sits in the list. Liquid Glass is composited by the window
+/// server and ignores a SwiftUI mask, so a mask over the rows faded their text and left
+/// the glass cut at the edge. Opacity is applied to the row itself, which takes the glass
+/// with it. A row is clear before the Clear all band starts at the bottom. At the top it
+/// is cut by the menu bar's edge and does not fade.
+private struct EdgeFadeRow: ViewModifier {
+    nonisolated static let space = "listViewport"
+    let viewportHeight: CGFloat
+    let rowHeight: CGFloat
+    @State private var minY: CGFloat = 0
+
+    private var opacity: Double {
+        // Gone before any part of the row reaches the Clear all band: the row's glass and
+        // the button's glass are separate layers and the row's lands on top of the button.
+        let bottomLimit = viewportHeight - IslandLayout.clearAllBand - rowHeight
+        let fadeIn = IslandLayout.listFadeHeight + 8
+        let bottom = (bottomLimit - minY) / fadeIn
+        // No fade at the top: rows are cut by the menu bar's edge, where the list ends.
+        return Double(max(0, min(1, bottom)))
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(opacity)
+            // A row that has faded out must not take clicks in the band beside Clear all.
+            .allowsHitTesting(opacity > 0.05)
+            .onGeometryChange(for: CGRect.self) { proxy in
+                proxy.frame(in: .named(Self.space))
+            } action: { frame in
+                minY = frame.minY
+            }
+    }
+}
+
+/// Shared glass constants.
 enum IslandGlass {
     static let containerSpacing: CGFloat = 10
-
-    @available(macOS 26.0, *)
-    static var effect: Glass {
-        .regular.tint(Color.black.opacity(IslandGlassTint.opacity)).interactive()
-    }
 }
 
 private struct IslandGlassChrome: ViewModifier {
@@ -300,7 +328,7 @@ private struct IslandGlassChrome: ViewModifier {
         // them read as one family.
         if enabled {
             content
-                .glassEffect(.regular, in: shape)
+                .modifier(BannerGlass(radius: IslandLayout.bannerCorner))
         } else {
             content
         }
@@ -316,60 +344,79 @@ private extension View {
 
 private struct QueueRow: View {
     let item: IslandModel.Item
-    /// Opened by a swipe down: the title keeps one line and the body wraps under it.
+    /// Opened by a swipe down: the headline keeps one line and the body wraps under it.
     let detail: Bool
     let height: CGFloat
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            HStack(alignment: .top, spacing: 8) {
-                AppGlyph(bundleIdentifier: item.notification.bundleIdentifier, size: 16)
-                if detail {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(verbatim: title)
-                            .font(.system(size: 12, weight: .semibold))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                        Text(verbatim: item.notification.body)
-                            .font(.system(size: 11))
-                            .lineLimit(4)
-                            .truncationMode(.tail)
-                    }
-                    .foregroundStyle(Color.white)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                } else {
-                    Text(verbatim: line)
-                        .font(.system(size: 11))
-                        .foregroundStyle(Color.white)
+            HStack(alignment: detail ? .top : .center, spacing: 10) {
+                AppGlyph(bundleIdentifier: item.notification.bundleIdentifier, size: IslandLayout.rowIconSize)
+                    .padding(.top, detail ? 12 : 0)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: NotificationText.clippedTitle(headline))
+                        .font(.system(size: 12.5, weight: .semibold))
                         .lineLimit(1)
                         .truncationMode(.tail)
-                    Spacer(minLength: 0)
+                    if detail {
+                        Text(verbatim: item.notification.body.isEmpty ? item.notification.subtitle : item.notification.body)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color.white.opacity(0.78))
+                            .lineLimit(NotificationText.previewBodyLineLimit)
+                            .truncationMode(.tail)
+                    } else if !oneLine.isEmpty {
+                        Text(verbatim: oneLine)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color.white.opacity(0.78))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
                 }
+                .foregroundStyle(Color.white)
+                .fixedSize(horizontal: false, vertical: detail)
+                .padding(.top, detail ? 12 : 0)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .frame(height: height)
-            // The system's own Liquid Glass, untinted, like the pill and the banners macOS draws.
-            .glassEffect(.regular, in: Capsule(style: .continuous))
-            .contentShape(Capsule(style: .continuous))
+            .modifier(BannerGlass(radius: IslandLayout.rowCorner))
+            .contentShape(RoundedRectangle(cornerRadius: IslandLayout.rowCorner, style: .continuous))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text(verbatim: line))
+        .accessibilityLabel(Text(verbatim: [headline, oneLine].filter { !$0.isEmpty }.joined(separator: ", ")))
     }
 
-    private var title: String {
-        item.notification.title.isEmpty ? item.appName : item.notification.title
+    private var headline: String {
+        let lines = item.notification.lines
+        return lines.headline.isEmpty ? item.appName : lines.headline
     }
 
-    /// One line per row: the title carries the identity and the summary follows it,
-    /// cut with an ellipsis rather than wrapped, so no row is taller than its
-    /// neighbour.
-    private var line: String {
-        let title = item.notification.title.isEmpty ? item.appName : item.notification.title
-        let summary = item.notification.summary
-        return summary.isEmpty ? title : "\(title) - \(summary)"
+    /// One line under the headline in the closed row, cut with an ellipsis.
+    private var oneLine: String { item.notification.lines.detail }
+}
+
+/// The glass of a banner or a row: the system's Liquid Glass with a thin lit rim, the way
+/// an iPhone banner has one. The rim is a gradient, brighter at the top, so the edge reads
+/// as light catching glass and not as an outline.
+struct BannerGlass: ViewModifier {
+    let radius: CGFloat
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        content
+            .glassEffect(.clear.tint(Color.black.opacity(0.15)), in: shape)
+            .overlay {
+                shape.strokeBorder(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.38), Color.white.opacity(0.06), Color.white.opacity(0.16)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.75
+                )
+                .allowsHitTesting(false)
+            }
     }
 }
 
@@ -436,142 +483,3 @@ private struct CapsuleButton: View {
 }
 
 
-/// The blurred ground behind the list. The material is the system's own, so Reduce
-/// Transparency turns it into a flat fill without any code here. Two masks multiply: one
-/// fades the left and right edges, one fades the bottom, and the top stays full.
-struct ListBackdrop: View {
-    var veil = true
-
-    var body: some View {
-        // The fades are capped by the size, so a short empty list keeps a solid middle
-        // instead of being faded away entirely.
-        GeometryReader { proxy in
-            let side = min(IslandLayout.backdropSideFade, proxy.size.width / 4)
-            let bottom = min(IslandLayout.backdropBottomFade, proxy.size.height * 0.45)
-            let top = min(IslandLayout.backdropTopFade, proxy.size.height * 0.2)
-            BackdropSurface(side: side, bottom: bottom, top: top, veil: veil)
-                .mask {
-                    // A feathered rounded rectangle, so the veil falls away the way the
-                    // stacked blur does: softly, and rounder than a box.
-                    RoundedRectangle(cornerRadius: IslandLayout.backdropCorner, style: .continuous)
-                        .fill(Color.black)
-                        .padding(.horizontal, side)
-                        .padding(.top, top)
-                        .padding(.bottom, bottom)
-                        .blur(radius: max(side, bottom) / 2.2)
-                }
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-}
-
-
-/// A blur of whatever is behind the window. SwiftUI's materials only blur what is drawn
-/// inside the same window, and this window is transparent, so they show nothing here.
-///
-/// The blur is composited by the window server. A SwiftUI mask, a layer mask and a
-/// gradient `maskImage` all leave it with a hard edge at the window's border, so the fade
-/// is built out of the blur itself: a stack of blur layers, each one a little further
-/// in from the left, right and bottom edges and each partly transparent. Where the layers
-/// overlap the blur is full strength, and at the very edge only the outermost one is left.
-struct BehindWindowBlur: NSViewRepresentable {
-    var side: CGFloat = 0
-    var bottom: CGFloat = 0
-    var top: CGFloat = 0
-
-    func makeNSView(context: Context) -> SteppedBlurView {
-        let view = SteppedBlurView()
-        view.side = side
-        view.bottom = bottom
-        view.top = top
-        return view
-    }
-
-    func updateNSView(_ view: SteppedBlurView, context: Context) {
-        guard view.side != side || view.bottom != bottom || view.top != top else { return }
-        view.side = side
-        view.bottom = bottom
-        view.top = top
-        view.needsLayout = true
-    }
-}
-
-final class SteppedBlurView: NSView {
-    var side: CGFloat = 0
-    var bottom: CGFloat = 0
-    var top: CGFloat = 0
-
-    /// Layers in the stack. Each adds `layerAlpha` of blur, so the inner area reaches
-    /// 1 - 0.5^6, which is 98 percent. Few layers on purpose: every one is a blur the
-    /// window server has to compute.
-    private static let steps = 6
-    private static let layerAlpha: CGFloat = 0.5
-    private var layers: [NSVisualEffectView] = []
-
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        for _ in 0..<Self.steps {
-            let blur = NSVisualEffectView()
-            blur.blendingMode = .behindWindow
-            blur.material = .hudWindow
-            blur.state = .active
-            blur.appearance = NSAppearance(named: .darkAqua)
-            blur.alphaValue = Self.layerAlpha
-            blur.wantsLayer = true
-            blur.layer?.masksToBounds = true
-            addSubview(blur)
-            layers.append(blur)
-        }
-    }
-
-    required init?(coder: NSCoder) { fatalError("not used") }
-
-    override func layout() {
-        super.layout()
-        let w = bounds.width, h = bounds.height
-        let sideStep = min(side, w / 2) / CGFloat(Self.steps)
-        let bottomStep = min(bottom, h) / CGFloat(Self.steps)
-        let topStep = min(top, h) / CGFloat(Self.steps)
-        for (index, blur) in layers.enumerated() {
-            let i = CGFloat(index)
-            let x = sideStep * i
-            let y = bottomStep * i
-            let t = topStep * i
-            // Not flipped: y grows upwards, so the bottom inset is the origin.
-            let frame = NSRect(x: x, y: y, width: max(0, w - 2 * x), height: max(0, h - y - t))
-            blur.frame = frame
-            blur.layer?.cornerRadius = min(IslandLayout.backdropCorner, frame.width / 2, frame.height / 2)
-        }
-    }
-}
-
-
-/// The list's ground: the blur with a dark veil over it, so the backdrop reads as a
-/// surface and not as a smear. The veil is what sets how opaque the blur feels.
-struct BackdropSurface: View {
-    var side: CGFloat = 0
-    var bottom: CGFloat = 0
-    var top: CGFloat = 0
-    var veil = true
-
-    var body: some View {
-        ZStack {
-            BehindWindowBlur(side: side, bottom: bottom, top: top)
-            if veil { Color.black.opacity(IslandLayout.backdropVeil) }
-        }
-    }
-}
-
-
-/// The one blurred ground behind the open list, from the bottom of the menu bar down past
-/// the last row, fading out on all four sides. It lives in its own window because a blur
-/// can only cover the window it is in, and it stops short of the bar because the bar cuts
-/// it off hard.
-struct TopBlurStrip: View {
-    var veil = true
-
-    var body: some View {
-        ListBackdrop(veil: veil)
-    }
-}

@@ -36,6 +36,50 @@ public struct IslandNotification: Identifiable, Equatable, Sendable {
     public var isEmpty: Bool {
         title.isEmpty && summary.isEmpty
     }
+
+    /// The text of a banner, split the way the iPhone splits it: a bold headline, then up
+    /// to two lines of text under it. With no title the subtitle takes the headline, so a
+    /// sender that only fills the subtitle still gets a bold first line.
+    public var lines: BannerLines {
+        if !title.isEmpty {
+            return BannerLines(headline: title, subline: subtitle, body: body)
+        }
+        return BannerLines(headline: subtitle, subline: "", body: body)
+    }
+}
+
+public struct BannerLines: Equatable, Sendable {
+    public let headline: String
+    public let subline: String
+    public let body: String
+
+    public init(headline: String, subline: String, body: String) {
+        self.headline = headline
+        self.subline = subline
+        self.body = body
+    }
+
+    /// What goes under the headline: the subtitle and the body as one run of text, so
+    /// two lines are used whenever there is enough to fill them and one when not.
+    public var detail: String {
+        [subline, body]
+            .map { NotificationText.summary($0) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
+}
+
+/// The age label in the corner of a banner, in the short form iOS uses.
+public enum RelativeAge {
+    public static func label(from date: Date, now: Date = .now) -> String {
+        let seconds = max(0, Int(now.timeIntervalSince(date)))
+        switch seconds {
+        case ..<60: return "now"
+        case ..<3600: return "\(seconds / 60)m ago"
+        case ..<86_400: return "\(seconds / 3600)h ago"
+        default: return "\(seconds / 86_400)d ago"
+        }
+    }
 }
 
 /// What macOS itself shows, and therefore what the island shows.

@@ -1,7 +1,8 @@
 import CoreGraphics
+import Foundation
 
 /// The visible form of the island, as geometry. The panel is a rectangle, the island
-/// is a capsule or a rounded rectangle, and everything outside the form must behave
+/// is a rounded rectangle (a banner or the list), and everything outside the form must behave
 /// like empty desktop: clicks go to the app behind and nothing lights up under the
 /// pointer.
 ///
@@ -26,7 +27,7 @@ public enum IslandHitShape {
         guard frame.width > 0, frame.height > 0 else { return false }
         let inflated = frame.insetBy(dx: -margin, dy: -margin)
         guard inflated.contains(point) else { return false }
-        return expanded ? roundedRectangleContains(point, frame: inflated) : capsuleContains(point, frame: inflated)
+        return expanded ? roundedRectangleContains(point, frame: inflated) : bannerContains(point, frame: inflated, margin: margin)
     }
 
     /// Union of both forms, for the moment the island is a pill growing into a list and
@@ -40,21 +41,18 @@ public enum IslandHitShape {
             || contains(point: point, in: frame, expanded: true, margin: margin)
     }
 
-    /// Capsule: a rectangle with two half circles at the ends. The ends are circles
-    /// centred one radius in from each side, not a corner radius.
-    private static func capsuleContains(_ point: CGPoint, frame: CGRect) -> Bool {
-        let radius = min(frame.height, frame.width) / 2
-        let left = CGPoint(x: frame.minX + radius, y: frame.midY)
-        let right = CGPoint(x: frame.maxX - radius, y: frame.midY)
-        if point.x >= left.x, point.x <= right.x {
-            return abs(point.y - frame.midY) <= radius
-        }
-        let centre = point.x < left.x ? left : right
-        return hypot(point.x - centre.x, point.y - centre.y) <= radius
+    /// The collapsed banner: a rounded rectangle with the banner's corner radius.
+    private static func bannerContains(_ point: CGPoint, frame: CGRect, margin: CGFloat) -> Bool {
+        // The frame is already inflated by `margin`, so the corner grows by the same amount.
+        roundedRectangleContains(point, frame: frame, cornerRadius: IslandLayout.bannerCorner + margin)
     }
 
-    private static func roundedRectangleContains(_ point: CGPoint, frame: CGRect) -> Bool {
-        let radius = min(listCornerRadius, min(frame.width, frame.height) / 2)
+    private static func roundedRectangleContains(
+        _ point: CGPoint,
+        frame: CGRect,
+        cornerRadius: CGFloat = listCornerRadius
+    ) -> Bool {
+        let radius = min(cornerRadius, min(frame.width, frame.height) / 2)
         // The cross in the middle, then the four corner circles.
         let horizontal = CGRect(
             x: frame.minX,

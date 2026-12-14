@@ -28,11 +28,7 @@ enum PillMeasure {
         let item = IslandModel.Item(notification: sample, appName: "Mail")
 
         print("collapsedHeight in use: \(IslandMetrics.collapsedHeight) pt")
-        let widths: [CGFloat] = [
-            IslandLayout.collapsedMinWidth,
-            (IslandLayout.collapsedMinWidth + IslandLayout.collapsedMaxWidth) / 2,
-            IslandLayout.collapsedMaxWidth
-        ]
+        let widths: [CGFloat] = [IslandLayout.bannerWidth]
         for width in widths {
             let probe = NSHostingView(rootView: CollapsedPill(item: item))
             probe.frame = NSRect(x: 0, y: 0, width: width, height: 0)
