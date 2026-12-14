@@ -59,4 +59,28 @@ struct IslandLayoutTests {
         #expect(IslandLayout.clampVisibleRows(0) == IslandLayout.defaultVisibleRows)
         #expect(IslandLayout.clampVisibleRows(-3) == IslandLayout.defaultVisibleRows)
     }
+
+    @Test("An opened row is measured from the text it draws")
+    func openedRowUsesOpenText() {
+        let subtitleOnly = IslandNotification(
+            id: 1, bundleIdentifier: "x", title: "T", subtitle: String(repeating: "word ", count: 80), body: "", deliveredAt: .now
+        )
+        let withBody = IslandNotification(
+            id: 2, bundleIdentifier: "x", title: "T", subtitle: "S", body: "B", deliveredAt: .now
+        )
+        #expect(subtitleOnly.lines.openText == subtitleOnly.subtitle)
+        #expect(withBody.lines.openText == "B")
+        let tall = IslandLayout.detailRowHeight(text: subtitleOnly.lines.openText, width: 200)
+        let short = IslandLayout.detailRowHeight(text: withBody.lines.openText, width: 200)
+        #expect(tall > short)
+        #expect(short >= IslandLayout.queueRowHeight)
+    }
+
+    @Test("A drag is more than four points either way")
+    func dragSlop() {
+        let origin = CGPoint(x: 100, y: 100)
+        #expect(!IslandSwipe.hasMoved(from: origin, to: CGPoint(x: 104, y: 96)))
+        #expect(IslandSwipe.hasMoved(from: origin, to: CGPoint(x: 104.5, y: 100)))
+        #expect(IslandSwipe.hasMoved(from: origin, to: CGPoint(x: 100, y: 95)))
+    }
 }

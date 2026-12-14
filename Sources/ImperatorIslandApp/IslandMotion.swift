@@ -43,10 +43,9 @@ enum IslandMotion {
         return 3 * u * u * s * controlPoint1.y + 3 * u * s * s * controlPoint2.y + s * s * s
     }
 
-    /// The entry, as a SwiftUI animation and as a plain duration for the layer
-    /// transform that scales the whole island, glass included.
-    static let pillIn = Animation.timingCurve(0.16, 1.0, 0.30, 1.0, duration: 0.30)
-    static let pillInDuration: Double = 0.30
+    /// The entry's duration, for the layer transform that scales the whole island, glass
+    /// included, and for the window lift.
+    static let pillInDuration: Double = duration
     /// The width the entry starts from. Growing from zero made the first frames a
     /// dot, so the pill looked like it dropped in from nothing. It now starts at a
     /// readable width and only covers the rest of the way, while it fades in.
@@ -55,25 +54,18 @@ enum IslandMotion {
     /// way out. The rest position is the menu bar plus `IslandMetrics.topMargin`; the
     /// pill drops the last 10 pt as it appears and lifts the same 10 pt when it leaves.
     static let entryLift: CGFloat = 10
-    static let widthChange = Animation.timingCurve(0.16, 1.0, 0.30, 1.0, duration: 0.30)
-    /// How much the island grows under the pointer. 1 is no hover effect. `hoverSlack`
-    /// follows from it, so changing this one value is enough.
-    static let hoverScale: CGFloat = 1
-    /// Room the window keeps around the island on the sides and below it, so the grown
-    /// island is not cut off at the window's edge: half the growth of the widest island,
-    /// plus a margin.
-    static let hoverSlack: CGFloat = hoverScale > 1 ? ceil(IslandLayout.listWidth * (hoverScale - 1) / 2) + 3 : 0
-    static let hover = Animation.timingCurve(0.16, 1.0, 0.30, 1.0, duration: 0.30)
-    static let rowIn = Animation.timingCurve(0.16, 1.0, 0.30, 1.0, duration: 0.30)
-    static let rowOut = Animation.timingCurve(0.16, 1.0, 0.30, 1.0, duration: 0.30)
-    static let panelClose = Animation.timingCurve(0.16, 1.0, 0.30, 1.0, duration: 0.30)
     static let reduceMotion = Animation.linear(duration: 0.12)
+
+    /// The island's curve, or a short fade when the system asks for less motion. Every view
+    /// that animates asks here, so the choice is made in one place.
+    static func animation(reduceMotion: Bool) -> Animation {
+        reduceMotion ? Self.reduceMotion : animation
+    }
 }
 
 enum IslandMetrics {
     static let collapsedWidth: CGFloat = IslandLayout.bannerWidth
     /// The tallest a collapsed banner gets: a headline and two lines under it.
     static let collapsedHeight: CGFloat = IslandLayout.bannerMaxHeight
-    static let expandedWidth: CGFloat = IslandLayout.listWidth
     static let topMargin: CGFloat = 11
 }

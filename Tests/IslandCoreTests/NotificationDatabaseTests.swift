@@ -102,7 +102,7 @@ final class NotificationDatabaseTests {
         let since = Date(timeIntervalSinceReferenceDate: 800_000_000)
         let read = try database.read(after: 1, deliveredAfter: since, tracked: [1, 2, 99])
         #expect(read.page.items.map(\.id) == [2, 3, 4])
-        #expect(read.newer.map(\.id) == [2, 3, 4])
+        #expect(read.newer.isEmpty, "rows above the position come from the page, not from this query")
         #expect(read.vanished == [99])
         #expect(!read.newerFailed)
         #expect(!read.vanishedFailed)
@@ -116,7 +116,7 @@ final class NotificationDatabaseTests {
             deliveredAfter: .now,
             tracked: [1, 99],
             limit: 200,
-            newerQuery: { _, _, _ in throw NotificationDatabase.AccessError.unreadable("newer") },
+            newerQuery: { _, _, _, _ in throw NotificationDatabase.AccessError.unreadable("newer") },
             missingQuery: { snapshot, ids in try snapshot.missingRecordIDs(from: ids) }
         )
         #expect(read.page.items.map(\.id) == [2, 3, 4])
@@ -134,7 +134,9 @@ final class NotificationDatabaseTests {
             deliveredAfter: since,
             tracked: [1, 99],
             limit: 200,
-            newerQuery: { snapshot, date, limit in try snapshot.notifications(deliveredAfter: date, limit: limit) },
+            newerQuery: { snapshot, recordID, date, limit in
+                try snapshot.notifications(deliveredAfter: date, atOrBelow: 4, limit: limit)
+            },
             missingQuery: { _, _ in throw NotificationDatabase.AccessError.unreadable("vanished") }
         )
         #expect(read.page.items.map(\.id) == [2, 3, 4])
@@ -151,7 +153,9 @@ final class NotificationDatabaseTests {
             deliveredAfter: .now,
             tracked: [],
             limit: 200,
-            newerQuery: { snapshot, date, limit in try snapshot.notifications(deliveredAfter: date, limit: limit) },
+            newerQuery: { snapshot, recordID, date, limit in
+                try snapshot.notifications(deliveredAfter: date, atOrBelow: recordID, limit: limit)
+            },
             missingQuery: { _, _ in
                 Issue.record("the vanished query must not run with an empty queue")
                 return []
@@ -298,5 +302,23 @@ final class NotificationDatabaseTests {
             sqlite3_free(message)
             throw NSError(domain: "fixture", code: 1, userInfo: [NSLocalizedDescriptionKey: text])
         }
+    }
+
+    @Test("A row with a reused id at or below the position is still found")
+    func reusedIdBelowThePositionIsFound() throws {
+        // The reader has passed id 4, and a row it never saw is delivered later with a
+        // lower id. The page cannot reach it, so the delivery time query has to.
+        let since = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        let read = try database.read(after: 4, deliveredAfter: since, tracked: [])
+        #expect(read.page.items.isEmpty)
+        #expect(read.newer.map(\.id) == [2, 3, 4])
+    }
+
+    @Test("A row above the position is decoded once, by the page")
+    func rowsAbovePositionAreNotDecodedTwice() throws {
+        let since = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        let read = try database.read(after: 1, deliveredAfter: since, tracked: [])
+        #expect(read.page.items.map(\.id) == [2, 3, 4])
+        #expect(read.newer.isEmpty)
     }
 }

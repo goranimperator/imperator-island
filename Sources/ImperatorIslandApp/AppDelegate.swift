@@ -43,7 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let model = IslandModel()
         let island = IslandController(
             model: model,
-            displaySeconds: { [weak self] in self?.settings.displaySeconds ?? 3 },
+            displaySeconds: { [weak self] in self?.settings.displaySeconds ?? AppSettings.defaultDisplaySeconds },
             visibleRows: { [weak self] in self?.settings.visibleRows ?? IslandLayout.defaultVisibleRows }
         )
         model.onChange = { [weak self, weak island] in
@@ -112,8 +112,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         if arguments.contains("--probe-clear") {
-            // Clears the real Notification Center, without the confirmation: the flag
-            // is the confirmation. The answer is logged rather than drawn in a button.
+            // Clears the real Notification Center. Nothing asks first, here or in the app;
+            // the flag is the decision. The answer is logged rather than drawn in a button.
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(12))
                 self.logger.info("probe clear: rows \(self.model?.rows.count ?? -1, privacy: .public)")
@@ -148,18 +148,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Twenty made-up notifications with real app icons, in memory only: nothing is
             // written to the store. They sit beside whatever the reader finds, and Clear all
             // removes them from the list as it does the real ones, and clears the real store.
-            for (index, sample) in GalleryWindow.samples.enumerated().reversed() {
-                model.present(
-                    IslandNotification(
-                        id: syntheticID(),
-                        bundleIdentifier: sample.0,
-                        title: sample.2,
-                        subtitle: sample.3,
-                        body: sample.4,
-                        deliveredAt: Date(timeIntervalSinceNow: Double(-index) * 420)
-                    ),
-                    appName: sample.1
-                )
+            for item in GalleryWindow.items(id: { _ in syntheticID() }).reversed() {
+                model.present(item.notification, appName: item.appName)
             }
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(1))
@@ -355,6 +345,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         lastIngest = (key, now)
 
         logger.notice("present \(notification.id) \(notification.bundleIdentifier, privacy: .public)")
+        // The name and the icon both come from Launch Services. Asking for the icon here,
+        // next to the name, keeps that lookup out of the first frame of the banner.
+        _ = AppIcons.image(for: notification.bundleIdentifier)
         model?.present(notification, appName: AppIcons.name(for: notification.bundleIdentifier))
     }
 
@@ -407,7 +400,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let view = SettingsView(app: self)
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 560, height: 520),
+            contentRect: NSRect(origin: .zero, size: SettingsView.size),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false

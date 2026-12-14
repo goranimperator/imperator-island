@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 
 /// The visible form of the island, as geometry. The panel is a rectangle, the island
-/// is a rounded rectangle (a banner or the list), and everything outside the form must behave
+/// is a rounded rectangle (a banner, or the rows of the list), and everything outside the form must behave
 /// like empty desktop: clicks go to the app behind and nothing lights up under the
 /// pointer.
 ///
@@ -14,43 +14,37 @@ public enum IslandHitShape {
     /// How far outside the visible edge a click still counts as on the island, once the
     /// click has reached the panel at all.
     public static let margin: CGFloat = 8
-    /// The list's corner radius. The view draws with this same value, so what takes
-    /// clicks and what is drawn are the same rectangle.
-    public static let listCornerRadius: CGFloat = 26
 
+    /// `frame` is the panel's, and `flipped` says whether its y axis grows downwards (a
+    /// hosted view's does, the panel's own frame does not).
     public static func contains(
         point: CGPoint,
         in frame: CGRect,
         expanded: Bool,
-        margin: CGFloat = margin
+        margin: CGFloat = margin,
+        flipped: Bool = false
     ) -> Bool {
         guard frame.width > 0, frame.height > 0 else { return false }
-        let inflated = frame.insetBy(dx: -margin, dy: -margin)
+        let form = expanded ? listForm(of: frame, flipped: flipped) : frame
+        let inflated = form.insetBy(dx: -margin, dy: -margin)
         guard inflated.contains(point) else { return false }
-        return expanded ? roundedRectangleContains(point, frame: inflated) : bannerContains(point, frame: inflated, margin: margin)
+        let corner = expanded ? IslandLayout.rowCorner : IslandLayout.bannerCorner
+        return roundedRectangleContains(point, frame: inflated, cornerRadius: corner + margin)
     }
 
-    /// Union of both forms, for the moment the island is a pill growing into a list and
-    /// neither shape holds the whole thing.
-    public static func containsDuringMorph(
-        point: CGPoint,
-        in frame: CGRect,
-        margin: CGFloat = margin
-    ) -> Bool {
-        contains(point: point, in: frame, expanded: false, margin: margin)
-            || contains(point: point, in: frame, expanded: true, margin: margin)
-    }
-
-    /// The collapsed banner: a rounded rectangle with the banner's corner radius.
-    private static func bannerContains(_ point: CGPoint, frame: CGRect, margin: CGFloat) -> Bool {
-        // The frame is already inflated by `margin`, so the corner grows by the same amount.
-        roundedRectangleContains(point, frame: frame, cornerRadius: IslandLayout.bannerCorner + margin)
+    /// The part of the open list's window that is drawn: as wide as the rows, without the
+    /// air under the last element. The side gutters and that air belong to the app behind.
+    public static func listForm(of frame: CGRect, flipped: Bool) -> CGRect {
+        var form = frame.insetBy(dx: IslandLayout.listPadding, dy: 0)
+        form.size.height = max(0, form.height - IslandLayout.listBottomPadding)
+        if !flipped { form.origin.y += IslandLayout.listBottomPadding }
+        return form
     }
 
     private static func roundedRectangleContains(
         _ point: CGPoint,
         frame: CGRect,
-        cornerRadius: CGFloat = listCornerRadius
+        cornerRadius: CGFloat
     ) -> Bool {
         let radius = min(cornerRadius, min(frame.width, frame.height) / 2)
         // The cross in the middle, then the four corner circles.

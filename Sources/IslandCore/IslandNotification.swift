@@ -67,6 +67,13 @@ public struct BannerLines: Equatable, Sendable {
             .filter { !$0.isEmpty }
             .joined(separator: " ")
     }
+
+    /// What an opened list row shows under the headline: the body, or the subtitle when
+    /// there is none. The row measures its height from this same string, so the glass is
+    /// always as tall as the text it holds.
+    public var openText: String {
+        body.isEmpty ? subline : body
+    }
 }
 
 /// The age label in the corner of a banner, in the short form iOS uses.
@@ -85,19 +92,18 @@ public enum RelativeAge {
 /// What macOS itself shows, and therefore what the island shows.
 ///
 /// A temporary banner draws a title of at most two lines and a body of at most
-/// four, then cuts the rest. The island applies the same limits in the expanded
-/// preview, and one line per label in the collapsed pill.
+/// four, then cuts the rest. The island cuts the headline to one line, the text under
+/// it to two in a banner and one in a list row, and an opened row to four.
 public enum NotificationText {
     /// Caps that only stop a pathological string from being measured and laid out.
-    /// The visible cut is the width cap in `IslandLayout`, which ends the line with an
-    /// ellipsis, so these sit far above what a four hundred point pill can show.
+    /// The visible cut is the line limit in the views, which ends the text with an
+    /// ellipsis, so these sit far above what a banner can show.
     public static let collapsedTitleCharacters = 160
     public static let collapsedBodyCharacters = 300
-    public static let previewTitleLineLimit = 2
     public static let previewBodyLineLimit = 4
 
-    /// Flattens newlines and cuts at a character budget, so the pill can be
-    /// measured without a runaway width. Ends with an ellipsis like the system.
+    /// Flattens newlines and cuts at a character budget, so a banner is never asked to
+    /// lay out a runaway string. Ends with an ellipsis like the system.
     public static func summary(_ text: String, limit: Int = collapsedBodyCharacters) -> String {
         let flat = text
             .components(separatedBy: .newlines)

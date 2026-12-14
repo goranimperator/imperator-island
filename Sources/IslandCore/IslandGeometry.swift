@@ -19,11 +19,6 @@ public enum IslandGeometry {
         )
     }
 
-    /// The frame the panel takes once the morph is over.
-    public static func settledSize(collapsed: CGSize, expanded: CGSize, expandedNow: Bool) -> CGSize {
-        expandedNow ? expanded : collapsed
-    }
-
     /// Whether the panel is roomy enough for the content it is showing. The debug
     /// assertion in 5.3 is this question, asked once per frame.
     public static func holds(content: CGSize, in panel: CGSize, tolerance: CGFloat = 0.5) -> Bool {

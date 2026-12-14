@@ -48,4 +48,13 @@ public enum IslandSwipe {
         let down = start.y - end.y
         return down >= swipeDistance && sideways < down
     }
+
+    /// Movement below this is hand jitter on a click, not a drag.
+    public static let dragSlop: CGFloat = 4
+
+    /// Whether a pointer has travelled far enough from where a press began to count as a
+    /// drag: more than `dragSlop` in either direction.
+    public static func hasMoved(from start: CGPoint, to end: CGPoint) -> Bool {
+        abs(end.x - start.x) > dragSlop || abs(end.y - start.y) > dragSlop
+    }
 }

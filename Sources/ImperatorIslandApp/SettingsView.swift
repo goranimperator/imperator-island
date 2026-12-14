@@ -3,6 +3,9 @@ import Observation
 import SwiftUI
 
 struct SettingsView: View {
+    /// The size of the settings window, which the window and the view both use.
+    static let size = CGSize(width: 560, height: 520)
+
     let app: AppDelegate
     @Bindable private var settings = AppSettings.shared
 
@@ -11,7 +14,7 @@ struct SettingsView: View {
     /// and could disagree with it.
     var body: some View {
         general
-            .frame(width: 560, height: 520)
+            .frame(width: Self.size.width, height: Self.size.height)
     }
 
     private var general: some View {

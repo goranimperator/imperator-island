@@ -7,24 +7,7 @@ enum MenuPanelMetrics {
     static let screenEdgeInset: CGFloat = 8
 }
 
-final class MenuBarPanel: NSPanel {
-    var onEscape: (() -> Void)?
-
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
-
-    override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 {
-            onEscape?()
-        } else {
-            super.keyDown(with: event)
-        }
-    }
-
-    override func cancelOperation(_ sender: Any?) {
-        onEscape?()
-    }
-}
+final class MenuBarPanel: EscapablePanel {}
 
 /// The brandbook panel background: a popover material clipped to an 18.25pt
 /// circular corner. Circular, not continuous, matches the system's own menu bar

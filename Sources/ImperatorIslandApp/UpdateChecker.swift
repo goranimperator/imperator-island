@@ -66,7 +66,7 @@ final class UpdateChecker: NSObject {
     }
 
     static var currentVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+        Bundle.main.shortVersion ?? "0"
     }
 
     func start() {
@@ -188,7 +188,6 @@ private nonisolated struct LatestRelease: Decodable {
 /// version, and Download and Check Now.
 struct UpdateRows: View {
     @AppStorage(UpdateChecker.enabledKey) private var checkForUpdates = true
-    @State private var hovering = false
 
     private var checker: UpdateChecker { .shared }
 
@@ -207,9 +206,7 @@ struct UpdateRows: View {
                         if on { checker.checkIfDue() }
                     }
             }
-            .opacity(hovering ? 1.0 : 0.45)
-            .animation(.easeOut(duration: 0.12), value: hovering)
-            .onHover { hovering = $0 }
+            .hoverFade()
 
             HStack(spacing: 8) {
                 Text(status)

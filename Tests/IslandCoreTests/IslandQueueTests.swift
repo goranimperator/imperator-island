@@ -233,3 +233,74 @@ struct IslandQueueIdentityTests {
         #expect(queue.detailRowID == nil)
     }
 }
+
+@Suite("Island queue, live list")
+struct IslandQueueLiveListTests {
+    @Test("A row that arrives while the list is open asks for a redraw of the island")
+    func arrivalWhileOpenResizes() {
+        var queue = IslandQueue()
+        _ = queue.present(entry(1))
+        _ = queue.showList()
+        let change = queue.present(entry(2, at: 1))
+        #expect(change.contains(.showing))
+        #expect(queue.rows.map(\.id) == [1, 2])
+    }
+
+    @Test("A row that arrives behind a pill only changes the queue")
+    func arrivalBehindPillOnlyQueues() {
+        var queue = IslandQueue()
+        _ = queue.present(entry(1))
+        let change = queue.present(entry(2, at: 1))
+        #expect(change == .queue)
+    }
+
+    @Test("Closing the live list replays none of the rows it showed")
+    func closingLiveListReplaysNothing() {
+        var queue = IslandQueue()
+        _ = queue.present(entry(1))
+        _ = queue.present(entry(2, at: 1))
+        _ = queue.present(entry(3, at: 2))
+        _ = queue.showList()
+        _ = queue.dismiss()
+        #expect(queue.presentNext().isEmpty)
+        #expect(queue.history.map(\.id) == [3, 2, 1])
+        #expect(queue.pendingCount == 0)
+    }
+
+    @Test("Opening the sender of the first row keeps the list open on the rest")
+    func removingFirstRowKeepsListOpen() {
+        var queue = IslandQueue()
+        _ = queue.present(entry(1, "com.apple.mail"))
+        _ = queue.present(entry(2, "com.apple.Safari", at: 1))
+        _ = queue.showList()
+        let change = queue.remove { $0.notification.bundleIdentifier == "com.apple.mail" }
+        #expect(change.contains(.showing))
+        #expect(queue.phase == .expanded)
+        #expect(queue.rows.map(\.id) == [2])
+    }
+
+    @Test("Removing the only row of the list closes it")
+    func removingOnlyRowClosesList() {
+        var queue = IslandQueue()
+        _ = queue.present(entry(1))
+        _ = queue.showList()
+        _ = queue.remove { $0.id == 1 }
+        #expect(queue.phase == .hidden)
+        #expect(queue.rows.isEmpty)
+    }
+
+    @Test("An entry works out its headline and detail once")
+    func entryHeadlineAndDetail() {
+        let titled = entry(1)
+        #expect(titled.headline == "Title 1")
+        #expect(titled.detail == "Body 1")
+        let bare = IslandQueue.Entry(
+            notification: IslandNotification(
+                id: 2, bundleIdentifier: "x", title: "", subtitle: "", body: "Only a body", deliveredAt: .now
+            ),
+            appName: "Mail"
+        )
+        #expect(bare.headline == "Mail")
+        #expect(bare.detail == "Only a body")
+    }
+}

@@ -23,24 +23,23 @@ final class IslandModel {
 
     private(set) var phase: Phase = .hidden
     var clearState: ClearState = .idle
-    /// Set by the controller from the screen the island is on, so the list never
-    /// grows past half of it.
+    /// Set by the controller when the list opens: the height of as many rows as the Max
+    /// pills setting says, kept inside the screen it opens on.
     var listMaxHeight: CGFloat = 400
-    /// Set by the controller's pointer tracking. Hover belongs to the form, never to the
-    /// empty rectangle around it.
-    var isPointerInside = false
-    /// 0 while hidden, 1 while shown. The panel is already at its final size when
-    /// this animates, so the presentation is a compositor scale instead of a
-    /// window resize per frame.
-    var presentScale: CGFloat = 0
+    /// Set by the controller's pointer tracking, which is the only reader. Hover belongs to
+    /// the form, never to the empty rectangle around it. Not observed: no view reads it.
+    @ObservationIgnored var isPointerInside = false
+    /// Where each list row is drawn, in the list's own coordinates, kept by the rows as they
+    /// move. The controller finds the row under the pointer from these, so a scrolled list
+    /// names the right row. Not observed: it changes on every scroll frame.
+    @ObservationIgnored var rowFrames: [Int64: CGRect] = [:]
     private(set) var item: Item?
     private(set) var queued: [Item] = []
     /// The row opened inside the list, if any. One at a time: a second swipe on
     /// another row opens that one and closes the first.
     private(set) var detailRowID: Int64?
-    /// Starts at the panel's own starting width, so the first, offscreen layout is not
-    /// a 300 pt wide tree inside a 208 pt window, drawn clipped until the first
-    /// presentation sets the real width.
+    /// Starts at the banner width, so the first layout is the right width before the first
+    /// presentation sets the real one.
     var contentWidth: CGFloat = IslandMetrics.collapsedWidth
 
     var onChange: (() -> Void)?
@@ -51,7 +50,7 @@ final class IslandModel {
     /// re-measure or restart its countdown for something it is not showing yet.
     var onQueueChange: (() -> Void)?
     var onOpen: ((Item) -> Void)?
-    /// The list's Clear all button. It asks; the app confirms and only then clears.
+    /// The list's Clear all button. It asks the app to clear, at once and without a question.
     var onRequestClearAll: (() -> Void)?
 
     /// The rules. Not observed itself: the views read the mirrored properties above, so
@@ -97,22 +96,26 @@ final class IslandModel {
         let textWidth = max(0, contentWidth - IslandLayout.rowTextInset)
         return rows.map { row in
             guard row.id == detailRowID else { return IslandLayout.queueRowHeight }
-            return IslandLayout.detailRowHeight(
-                title: row.notification.title.isEmpty ? row.appName : row.notification.title,
-                body: row.notification.body,
-                width: textWidth
-            )
+            return IslandLayout.detailRowHeight(text: row.notification.lines.openText, width: textWidth)
         }
     }
 
-    var listHeight: CGFloat {
-        // One read of `rowHeights`: it builds the row array and measures the open row,
-        // and this property is read from layout.
-        let heights = rowHeights
-        guard !heights.isEmpty else {
-            return min(listMaxHeight, IslandLayout.queueRowHeight)
-        }
-        return min(listMaxHeight, Self.contentHeight(of: heights))
+    /// The window height of the open list: the list, the gap under the menu bar and the air
+    /// under the last element. The one place the view and the controller read it from.
+    var listWindowHeight: CGFloat {
+        listLayout.height + IslandMetrics.topMargin + IslandLayout.listBottomPadding
+    }
+
+    /// The row under a point, `y` points down from the top of the list window, or nil in
+    /// the gaps, above the first row and under the last. A row that has faded out under
+    /// Clear all is not under the pointer.
+    func rowID(atListY y: CGFloat) -> Int64? {
+        let buttonTop = listLayout.height + IslandMetrics.topMargin - IslandLayout.clearAllBand
+        guard y < buttonTop else { return nil }
+        return rows.first { row in
+            guard let frame = rowFrames[row.id] else { return false }
+            return y >= frame.minY && y < frame.maxY
+        }?.id
     }
 
     /// The rows with their gaps, the gap above Clear all and the button's band: what the
@@ -188,7 +191,7 @@ final class IslandModel {
         apply(queue.dismiss())
     }
 
-    /// A click on the pill, or the Open app button in the preview.
+    /// A click on the pill: opens the app that sent it.
     func open() {
         guard let item else { return }
         onOpen?(item)
@@ -227,13 +230,14 @@ final class IslandModel {
         return !change.isEmpty
     }
 
-    /// The list's Clear all button. Never clears by itself: the app asks first.
+    /// The list's Clear all button. The model does not clear by itself: it hands the request
+    /// to the app, which does the work.
     func requestClearAll() {
         onRequestClearAll?()
     }
 
-    /// Clear all, after the user confirmed it: the queue goes at once and the
-    /// notification centre follows. False while a clear is already running.
+    /// Clear all: the queue goes at once and the notification centre follows. False while a
+    /// clear is already running.
     @discardableResult
     func clearAll() -> Bool {
         guard clearState != .clearing else { return false }

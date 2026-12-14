@@ -92,7 +92,7 @@ private struct PanelButton: View {
         .buttonStyle(.plain)
         .opacity(isEnabled ? 1 : 0.55)
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.12), value: hovering)
+        .animation(HoverFade.animation, value: hovering)
         .accessibilityAddTraits(.isButton)
     }
 }

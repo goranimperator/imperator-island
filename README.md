@@ -27,9 +27,9 @@ The pill appears by itself. Click it to open the sender, double click it for the
 1. macOS writes each delivered notification to a store on disk.
 2. The app checks that store every two seconds, and sooner when its files change, and picks up whatever is new.
 3. The banner fades in at 300 points wide and 10 points above its resting place, then grows to its full width of 356 points and drops into place. It carries the sending app's icon on the left, a bold headline with its age, and up to two lines of text, with an ellipsis where the text runs out.
-4. It collapses on its own after 1 to 5 seconds, set in Settings. The entry and the exit each take 0.30 s. The pill leaves the way it came: it shrinks back to 200 points wide, lifts 10 points and fades out. The hold starts once the pill has finished expanding.
+4. It collapses on its own after 1 to 5 seconds, set in Settings. The entry and the exit each take 0.30 s. The banner leaves the way it came: it shrinks back to 300 points wide, lifts 10 points and fades out. The hold starts once the banner has finished expanding.
 5. A click on the pill opens the app that sent the notification.
-6. A swipe down on the pill is meant to open a preview with the full text and an Open app button, and a swipe up to dismiss. Both are wired and unit tested in the direction math, but no real gesture has confirmed them yet.
+6. A swipe down on the banner opens the list, and a swipe up dismisses it. Both are wired and unit tested in the direction math, but no real gesture has confirmed them yet.
 
 Notifications that arrive while one is showing queue up and each gets the full display time.
 
@@ -38,11 +38,10 @@ Resting the pointer on the pill pauses the countdown, so there is time to click 
 | Gesture | Result |
 |---|---|
 | Click the pill | Opens the sending app, island closes |
-| Scroll down | Scrolls the list. Over a list that fits whole, it opens the row: full text, time, Open app, Dismiss |
+| Scroll down | Opens the list from the banner. In the open list it scrolls the rows; over a list that fits whole, it opens the row under the pointer to show its full text, and the next scroll down closes it again |
 | Scroll up | Dismisses the pill. Inside the open list it only scrolls, and never closes the list |
 | Click elsewhere | Dismiss |
 | Escape | Dismiss |
-| Click in preview | Nothing. The buttons are the actions there |
 
 Scrolls inside the island are read by the panel's own `scrollWheel`, not by the menu bar path, so they are a separate mechanism from the gesture that is broken there. A scroll never closes the open list: a list you cannot scroll away from by accident stays open until you click outside, press Escape or scroll up in the menu bar. No log line shows a real scroll inside the island yet, so treat that part as intended behavior until it has been tried.
 
@@ -71,7 +70,7 @@ No real scroll has been tried yet, so the scroll path is unconfirmed too. Watch 
 
 The list shows what is queued and what the island has already shown. It keeps the last 20 shown entries, newest first, so the gesture has something to open after a pill has collapsed. Opening an entry opens its app and drops the entry; Clear all drops everything at once.
 
-A notification shows as an iPhone style banner: the app icon at 32 pt, a bold headline with its age at the right, and up to two lines of text under it (the subtitle and body as one run, cut with an ellipsis). Every banner and every row is real Liquid Glass (`.clear` with a light dark tint). macOS draws that glass with its lit, refracting look only while the app is the active app; with another app in front it draws a flatter variant, and an island cannot change that without taking keyboard focus. The list sits outside the glass container so each row can fade by its own opacity at the bottom, and a row is gone before it reaches the Clear all button, which floats over the bottom of the list in the same glass, as wide as its words. With fewer pills than the Max pills setting the list shows them all and Clear all sits right under the last one. At the top the list is cut at the menu bar's lower edge. Every banner and row is 356 points wide. There is no blurred background behind the list. Reduce Transparency is honoured by the system glass.
+A notification shows as an iPhone style banner: the app icon at 32 pt, a bold headline with its age at the right, and up to two lines of text under it (the subtitle and body as one run, cut with an ellipsis). Every banner and every row is real Liquid Glass (`.clear` with a light dark tint). macOS draws that glass lit and refracting only in the window of the frontmost app, and flat and frosted in any other. The island's window answers yes to the two private AppKit questions that decide it (`_hasActiveAppearance` and `_hasActiveAppearanceIgnoringKeyFocus`), so its glass keeps the lit look with another app in front and without taking the keyboard. If a later macOS stops asking, the glass falls back to the frosted look. The list sits outside the glass container so each row can fade by its own opacity at the bottom, and a row is gone before it reaches the Clear all button, which floats over the bottom of the list in the same glass, as wide as its words. With fewer pills than the Max pills setting the list shows them all and Clear all sits right under the last one. At the top the list is cut at the menu bar's lower edge. Every banner and row is 356 points wide. There is no blurred background behind the list. Reduce Transparency is honoured by the system glass.
 
 The list opens even when it has nothing to show, with `No notifications` in a glass island the size of a row and no Clear all button. Closing it does not replay the old entries as pills.
 
@@ -204,7 +203,7 @@ The suite covers:
 - store reader against a fixture database with the real schema: cursor semantics, Cocoa epoch dates, the `presented` count, rows delivered after a time whatever their id, missing file versus unreadable, bundle identifier join, the combined read, and either of its two extra queries failing without losing the page
 - plist decode: the `req` shape macOS writes, a wrapped shape, long key spellings, empty strings, garbage input, the nesting cap
 - swipe direction with and without natural scrolling, threshold, multi-event accumulation
-- pill width clamping and the macOS text limits
+- the banner and list widths, the headline and detail lines, the age label, the Max pills list height and the form the hit test uses
 - the queue rules: history list, live arrivals while it is open, reused record ids
 - the delete in one transaction, and the Clear all sequence off the main thread
 - one scroll gesture rule for the island and the menu bar, and event monitors that live only while the island is on screen

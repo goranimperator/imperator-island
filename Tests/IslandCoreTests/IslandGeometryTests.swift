@@ -27,12 +27,6 @@ struct IslandGeometryTests {
         #expect(IslandGeometry.snapDelay == 0.30)
     }
 
-    @Test("The settled size follows the state that is showing")
-    func settledSizeFollowsState() {
-        #expect(IslandGeometry.settledSize(collapsed: collapsed, expanded: expanded, expandedNow: true) == expanded)
-        #expect(IslandGeometry.settledSize(collapsed: collapsed, expanded: expanded, expandedNow: false) == collapsed)
-    }
-
     @Test("A panel smaller than its content does not hold it")
     func smallPanelDoesNotHold() {
         #expect(IslandGeometry.holds(content: CGSize(width: 300, height: 400), in: CGSize(width: 300, height: 399)) == false)

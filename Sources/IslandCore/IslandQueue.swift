@@ -14,13 +14,21 @@ public struct IslandQueue: Sendable {
         /// `record.rec_id`, or a negative id for something the app made up itself, such
         /// as the test notification.
         public let id: Int64
-        public var notification: IslandNotification
-        public var appName: String
+        public let notification: IslandNotification
+        public let appName: String
+        /// The bold first line: the notification's own, or the app's name when it sent
+        /// none, cut to the title limit. Worked out once here, not on every redraw.
+        public let headline: String
+        /// The text under the headline, subtitle and body as one run, cut to the limits.
+        public let detail: String
 
         public init(notification: IslandNotification, appName: String) {
             self.id = notification.id
             self.notification = notification
             self.appName = appName
+            let lines = notification.lines
+            self.headline = NotificationText.clippedTitle(lines.headline.isEmpty ? appName : lines.headline)
+            self.detail = lines.detail
         }
     }
 
@@ -98,7 +106,9 @@ public struct IslandQueue: Sendable {
             // A stale row that was on screen closes first, through the same path as any
             // other close, and the new one waits its turn behind it.
             queued = QueueTrim.keepNewest(queued + [entry])
-            return removal.change.union(.queue)
+            // An open list draws the queue, so a row that joins it changes what the island
+            // shows, and the window has to grow to hold it.
+            return removal.change.union(phase == .expanded ? [.queue, .showing] : .queue)
         }
         current = entry
         detailRowID = nil
@@ -166,7 +176,15 @@ public struct IslandQueue: Sendable {
     public mutating func dismiss() -> Change {
         guard current != nil || phase == .expanded else { return [] }
         if isHistoryList { return closeHistoryList() }
-        if let current { remember(current) }
+        if phase == .expanded {
+            // The live list showed every row, so every row has been seen: they go into the
+            // history, oldest first so the newest ends up on top, and none of them comes
+            // back as a pill when the list has closed.
+            for entry in rows { remember(entry) }
+            queued = []
+        } else if let current {
+            remember(current)
+        }
         current = nil
         detailRowID = nil
         phase = .hidden
@@ -222,8 +240,13 @@ public struct IslandQueue: Sendable {
                 change.formUnion(closeHistoryList())
             } else {
                 if rememberCurrent { remember(current) }
-                self.current = nil
-                phase = .hidden
+                if phase == .expanded, !queued.isEmpty {
+                    // An open list loses a row and keeps the rest, whichever row it was.
+                    self.current = queued.removeFirst()
+                } else {
+                    self.current = nil
+                    phase = .hidden
+                }
                 change.formUnion([.queue, .showing])
             }
         }

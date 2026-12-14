@@ -64,8 +64,8 @@ struct AboutView: View {
 
     /// Read from the bundle, so the panel cannot claim a version the build does not carry.
     static func versionText(from bundle: Bundle = .main) -> String {
-        let short = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
-        let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+        let short = bundle.shortVersion ?? "?"
+        let build = bundle.buildVersion ?? "?"
         return "Version \(short) (Build \(build))"
     }
 

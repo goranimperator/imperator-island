@@ -153,16 +153,26 @@ public struct NotificationDatabase: Sendable {
         /// the newest row is removed, so a row the reader has never seen can carry an id
         /// it has already passed. The delivery time is the only part of the row that
         /// always moves forward, so this is the check that catches a reused id.
-        public func notifications(deliveredAfter date: Date, limit: Int = 200) throws -> [IslandNotification] {
+        ///
+        /// `recordID` keeps the answer to the rows at or below an id. The page already
+        /// returns every row above the reader's position, so a row delivered after `date`
+        /// with a higher id would be decoded twice; the combined read passes its position
+        /// here and only asks this query for the ids the page cannot reach.
+        public func notifications(
+            deliveredAfter date: Date,
+            atOrBelow recordID: Int64 = .max,
+            limit: Int = 200
+        ) throws -> [IslandNotification] {
             let statement = try prepare("""
                 SELECT r.rec_id, r.data, r.delivered_date, a.identifier, \(presentedColumn)
                 FROM record r LEFT JOIN app a ON a.app_id = r.app_id
-                WHERE r.data IS NOT NULL AND r.delivered_date > ?
+                WHERE r.data IS NOT NULL AND r.delivered_date > ? AND r.rec_id <= ?
                 ORDER BY r.delivered_date ASC, r.rec_id ASC LIMIT ?
                 """)
             defer { sqlite3_finalize(statement) }
             sqlite3_bind_double(statement, 1, date.timeIntervalSinceReferenceDate)
-            sqlite3_bind_int(statement, 2, Int32(limit))
+            sqlite3_bind_int64(statement, 2, recordID)
+            sqlite3_bind_int(statement, 3, Int32(limit))
             var results: [IslandNotification] = []
             while sqlite3_step(statement) == SQLITE_ROW {
                 if let notification = NotificationDatabase.notification(from: statement).notification {
@@ -250,8 +260,8 @@ public struct NotificationDatabase: Sendable {
                 deliveredAfter: date,
                 tracked: tracked,
                 limit: limit,
-                newerQuery: { snapshot, date, limit in
-                    try snapshot.notifications(deliveredAfter: date, limit: limit)
+                newerQuery: { snapshot, recordID, date, limit in
+                    try snapshot.notifications(deliveredAfter: date, atOrBelow: recordID, limit: limit)
                 },
                 missingQuery: { snapshot, ids in try snapshot.missingRecordIDs(from: ids) }
             )
@@ -264,7 +274,7 @@ public struct NotificationDatabase: Sendable {
             deliveredAfter date: Date,
             tracked: [Int64],
             limit: Int,
-            newerQuery: (Snapshot, Date, Int) throws -> [IslandNotification],
+            newerQuery: (Snapshot, Int64, Date, Int) throws -> [IslandNotification],
             missingQuery: (Snapshot, [Int64]) throws -> Set<Int64>
         ) throws -> Read {
             let page = try page(after: recordID, limit: limit)
@@ -272,7 +282,7 @@ public struct NotificationDatabase: Sendable {
             var newer: [IslandNotification] = []
             var newerFailed = false
             do {
-                newer = try newerQuery(self, date, limit)
+                newer = try newerQuery(self, recordID, date, limit)
             } catch {
                 newerFailed = true
             }
@@ -368,7 +378,7 @@ public struct NotificationDatabase: Sendable {
         deliveredAfter date: Date,
         tracked: [Int64],
         limit: Int,
-        newerQuery: (Snapshot, Date, Int) throws -> [IslandNotification],
+        newerQuery: (Snapshot, Int64, Date, Int) throws -> [IslandNotification],
         missingQuery: (Snapshot, [Int64]) throws -> Set<Int64>
     ) throws -> Read {
         try withSnapshot { snapshot in

@@ -16,6 +16,8 @@ final class AppSettings {
     }
 
     static let allowedSeconds = 1...5
+    /// How long a banner stays when nothing was chosen.
+    static let defaultDisplaySeconds = 3
 
     static func clamp(_ seconds: Int) -> Int {
         min(allowedSeconds.upperBound, max(allowedSeconds.lowerBound, seconds))
@@ -49,7 +51,7 @@ final class AppSettings {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         let storedSeconds = defaults.object(forKey: Keys.displaySeconds) as? Int
-        self.seconds = Self.clamp(storedSeconds ?? 3)
+        self.seconds = Self.clamp(storedSeconds ?? Self.defaultDisplaySeconds)
         self.rows = IslandLayout.clampVisibleRows(defaults.object(forKey: Keys.visibleRows) as? Int ?? IslandLayout.defaultVisibleRows)
     }
 }

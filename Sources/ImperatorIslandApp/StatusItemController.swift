@@ -215,7 +215,7 @@ final class StatusItemController {
     private func menuBarMoved() {
         guard let start = menuBarDragStart, !menuBarDragging else { return }
         let point = NSEvent.mouseLocation
-        guard abs(point.x - start.x) > 4 || abs(point.y - start.y) > 4 else { return }
+        guard IslandSwipe.hasMoved(from: start, to: point) else { return }
         menuBarDragging = true
         logger.info("menu bar drag started")
     }
@@ -263,20 +263,10 @@ final class StatusItemController {
             scroll.dropTravel()
             return
         }
-        let travel = IslandSwipe.wheelTravel(
-            event.scrollingDeltaY,
-            inverted: event.isDirectionInvertedFromDevice,
-            precise: event.hasPreciseScrollingDeltas
-        )
         // Down the page opens the list and up closes it, with the same threshold in both
         // directions, so one gesture does one thing. Inertia after the fingers lift never
         // counts: the list opens on the fingers, not on the coast that follows them.
-        switch scroll.feed(
-            delta: travel,
-            at: event.timestamp,
-            began: event.phase == .began,
-            momentum: event.momentumPhase != []
-        ) {
+        switch scroll.feed(event) {
         case .expand:
             // The menu is already up, so there is nothing to open.
             guard !panel.isVisible else { return }
@@ -290,16 +280,21 @@ final class StatusItemController {
         }
     }
 
+    /// No menu bar is taller than this, so a pointer lower than this is not in one.
+    private static let menuBarSearchBand: CGFloat = 80
+
     /// The bar is the strip between the top of the screen and the top of the usable area.
     /// Zero when the bar is hidden, and then there is nothing to swipe in.
     private func isInMenuBar(_ point: NSPoint) -> Bool {
         for screen in NSScreen.screens {
-            let band = screen.frame.maxY - screen.visibleFrame.maxY
-            guard band > 0 else { continue }
-            if point.x >= screen.frame.minX, point.x <= screen.frame.maxX,
-               point.y >= screen.frame.maxY - band, point.y <= screen.frame.maxY {
-                return true
-            }
+            let frame = screen.frame
+            // This runs for every scroll event anywhere on the Mac. A point far below the
+            // top of a screen cannot be in the bar, so most events leave here without
+            // reading the visible frame.
+            guard point.x >= frame.minX, point.x <= frame.maxX,
+                  point.y >= frame.maxY - Self.menuBarSearchBand, point.y <= frame.maxY else { continue }
+            let band = frame.maxY - screen.visibleFrame.maxY
+            if band > 0, point.y >= frame.maxY - band { return true }
         }
         return false
     }
@@ -400,8 +395,6 @@ private final class StatusItemClickOverlay: NSView {
     /// be nearly two seconds, and a single click has to wait it out before the panel
     /// opens.
     private static let doubleClickWindow: TimeInterval = 0.5
-    /// Movement below this is hand jitter on a click, not a drag.
-    private static let dragSlop: CGFloat = 4
 
     override func mouseDown(with event: NSEvent) {
         onSawMouseDown?(event.timestamp)
@@ -437,7 +430,7 @@ private final class StatusItemClickOverlay: NSView {
         guard dragStart != nil else { return }
         if let start, !isDragging, dragStart != nil {
             let point = NSEvent.mouseLocation
-            if abs(point.x - start.x) > Self.dragSlop || abs(point.y - start.y) > Self.dragSlop {
+            if IslandSwipe.hasMoved(from: start, to: point) {
                 isDragging = true
                 stopTimer()
                 onSawDrag?()
@@ -510,9 +503,7 @@ private final class StatusItemClickOverlay: NSView {
     private func dragMoved() {
         guard let start = dragStart, !isDragging else { return }
         let point = NSEvent.mouseLocation
-        guard abs(point.x - start.x) > Self.dragSlop || abs(point.y - start.y) > Self.dragSlop else {
-            return
-        }
+        guard IslandSwipe.hasMoved(from: start, to: point) else { return }
         // A swipe must never open the menu on its way past the half second mark.
         isDragging = true
         lastClickTime = nil

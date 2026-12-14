@@ -57,25 +57,37 @@ public enum IslandLayout {
         return count * queueRowHeight + (count - 1) * rowSpacing + clearAllBand + clearAllGap
     }
 
-    /// Icon, gap and the two paddings of a list row, so the text width is known.
-    public static let rowIconSize: CGFloat = 32
-    public static let rowTextInset: CGFloat = 2 * listPadding + 2 * 12 + rowIconSize + 10
-    public static let rowCorner: CGFloat = 20
+    /// A list row has the banner's icon and corner, and its own paddings, which the text
+    /// width and the opened row's height are worked out from.
+    public static let rowIconSize: CGFloat = bannerIconSize
+    public static let rowCorner: CGFloat = bannerCorner
+    public static let rowHorizontalPadding: CGFloat = bannerPadding
+    public static let rowVerticalPadding: CGFloat = 12
+    public static let rowGap: CGFloat = bannerGap
+    /// The gap between the headline and the text under it.
+    public static let rowLineSpacing: CGFloat = 1
+    /// The headline's line height, with a point to spare so the text never touches the
+    /// row's edge.
+    public static let rowTitleLineHeight: CGFloat = 17
+    public static let rowTextInset: CGFloat = 2 * listPadding + 2 * rowHorizontalPadding + rowIconSize + rowGap
+    /// Air under the list's last element, inside the window.
+    public static let listBottomPadding: CGFloat = 12
 
-    /// How tall a row is when its notification is opened in the list: one line of title,
-    /// then the body wrapped to at most four lines. The number is measured, not guessed,
-    /// so the window and the row can never disagree about how much room the text needs.
-    public static func detailRowHeight(title: String, body: String, width: CGFloat) -> CGFloat {
+    /// How tall a row is when its notification is opened in the list: one line of headline,
+    /// then the text wrapped to at most `NotificationText.previewBodyLineLimit` lines. The
+    /// number is measured, not guessed, so the window and the row can never disagree about
+    /// how much room the text needs.
+    public static func detailRowHeight(text: String, width: CGFloat) -> CGFloat {
         let bodyFont = NSFont.systemFont(ofSize: bodyFontSize)
         let lineHeight = ceil(bodyFont.ascender - bodyFont.descender + bodyFont.leading)
-        let maxBody = lineHeight * 4
-        let rect = (body as NSString).boundingRect(
+        let maxBody = lineHeight * CGFloat(NotificationText.previewBodyLineLimit)
+        let rect = (text as NSString).boundingRect(
             with: NSSize(width: max(0, width), height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
             attributes: [.font: bodyFont]
         )
         let bodyHeight = min(maxBody, ceil(rect.height))
-        return max(queueRowHeight, ceil(12 + 16 + 2 + bodyHeight + 12))
+        let content = rowVerticalPadding + rowTitleLineHeight + rowLineSpacing + bodyHeight + rowVerticalPadding
+        return max(queueRowHeight, ceil(content))
     }
-
 }

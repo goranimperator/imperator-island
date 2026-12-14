@@ -3,13 +3,19 @@ import IslandCore
 import SwiftUI
 import os
 
-final class IslandPanel: NSPanel {
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
-
-    var onEscape: (() -> Void)?
+final class IslandPanel: EscapablePanel {
     var onScrollClose: (() -> Void)?
     var onScrollExpand: (() -> Void)?
+
+    /// Liquid Glass draws its lit, refracting look only in a window that has an active
+    /// appearance, which AppKit gives windows of the frontmost app. The island belongs to
+    /// an accessory app that is almost never frontmost, so by default its glass is drawn
+    /// flat and frosted. These are the questions AppKit and the glass ask the window about
+    /// it (private selectors); answering yes keeps the glass lit without taking the
+    /// keyboard from the app the user is in. If a later macOS stops asking, the glass just
+    /// falls back to the frosted look.
+    @objc(_hasActiveAppearance) func islandHasActiveAppearance() -> Bool { true }
+    @objc(_hasActiveAppearanceIgnoringKeyFocus) func islandHasActiveAppearanceIgnoringKeyFocus() -> Bool { true }
 
     private let logger = Logger(subsystem: AppIdentity.bundleIdentifier, category: "hit")
 
@@ -29,30 +35,11 @@ final class IslandPanel: NSPanel {
     /// that rule, the same one the menu bar reads its swipes through.
     private var scroll = ScrollGesture()
 
-    override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 {
-            onEscape?()
-        } else {
-            super.keyDown(with: event)
-        }
-    }
-
     /// Two finger swipe on the island. Normalised so the sign always means the
     /// same physical direction, whatever the natural scrolling setting does to the
     /// raw deltas: swipe up dismisses, swipe down opens the list.
     override func scrollWheel(with event: NSEvent) {
-        let travel = IslandSwipe.wheelTravel(
-            event.scrollingDeltaY,
-            inverted: event.isDirectionInvertedFromDevice,
-            precise: event.hasPreciseScrollingDeltas
-        )
-        let action = scroll.feed(
-            delta: travel,
-            at: event.timestamp,
-            began: event.phase == .began,
-            momentum: event.momentumPhase != []
-        )
-        switch action {
+        switch scroll.feed(event) {
         case .dismiss: onScrollClose?()
         case .expand: onScrollExpand?()
         case nil: break
@@ -81,7 +68,7 @@ final class IslandHostingView: NSHostingView<IslandView> {
     /// behind instead of landing on an invisible island.
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = superview.map { convert(point, from: $0) } ?? point
-        let inside = IslandHitShape.contains(point: local, in: bounds, expanded: isExpanded())
+        let inside = IslandHitShape.contains(point: local, in: bounds, expanded: isExpanded(), flipped: isFlipped)
         // Only clicks are logged. hitTest also runs for pointer moves, and one line per
         // move would bury the thing this log exists to show.
         if NSApp.currentEvent?.type == .leftMouseDown {
@@ -108,6 +95,11 @@ final class IslandHostingView: NSHostingView<IslandView> {
 /// container's bounds on every layout keeps the island at the top of the window.
 final class IslandContentView: NSView {
     private let hosting: IslandHostingView
+    /// Called when the pointer moves over the island's window, enters it or leaves it. The
+    /// global monitors see moves that go to other apps; this sees the ones that land here,
+    /// so the form test follows the pointer without a timer.
+    var onPointerMoved: (() -> Void)?
+    private var pointerArea: NSTrackingArea?
 
     init(rootView: IslandView) {
         self.hosting = IslandHostingView(rootView: rootView)
@@ -121,6 +113,23 @@ final class IslandContentView: NSView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let pointerArea { removeTrackingArea(pointerArea) }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.activeAlways, .mouseMoved, .mouseEnteredAndExited, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        pointerArea = area
+    }
+
+    override func mouseMoved(with event: NSEvent) { onPointerMoved?() }
+    override func mouseEntered(with event: NSEvent) { onPointerMoved?() }
+    override func mouseExited(with event: NSEvent) { onPointerMoved?() }
 
     override func layout() {
         super.layout()
@@ -136,6 +145,10 @@ final class IslandContentView: NSView {
     /// Draws the island at one scale and one opacity, with no animation. Used for the
     /// frame an entry starts from, and to put the layer back to neutral after an exit.
     fileprivate func setPresented(scale: CGFloat, opacity: Float) {
+        // A running shrink or fade would keep drawing over the values set here, then
+        // jump back when it ended.
+        hosting.layer?.removeAnimation(forKey: "islandScale")
+        hosting.layer?.removeAnimation(forKey: "islandFade")
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         hosting.layer?.transform = CATransform3DMakeScale(scale, scale, 1)
@@ -144,7 +157,7 @@ final class IslandContentView: NSView {
     }
 
     /// The one animation of the whole island: scale, plus a fade when one is given. The
-    /// entry passes both ends of the fade, the exit only its end, and hover passes none.
+    /// entry passes both ends of the fade and the exit only its end.
     /// `start` is only given by an entry, which has to begin at the entry scale even
     /// when a layout has already reset the layer to full size. Otherwise the animation
     /// starts where the eye already sees it, so a close that lands mid entry continues
@@ -230,6 +243,8 @@ final class IslandController {
     private var closeTask: Task<Void, Never>?
     private var collapseTask: Task<Void, Never>?
     private var snapTask: Task<Void, Never>?
+    /// Runs only while the window moves or snaps: the frame clock for the lift, the pointer
+    /// test while the island moves under a still pointer, and the clip check.
     private var assertionLink: CADisplayLink?
     private var presentationScreen: NSScreen?
     private var scheduledItemID: Int64?
@@ -240,7 +255,7 @@ final class IslandController {
     private var contentHeight: CGFloat = 0
     private let logger = Logger(subsystem: AppIdentity.bundleIdentifier, category: "island")
     private let hitLogger = Logger(subsystem: AppIdentity.bundleIdentifier, category: "hit")
-    private var pointerTimer: Timer?
+    private var isTrackingPointer = false
     /// When the current countdown would end, and what is left of it while the pointer
     /// rests on the form. Hovering pauses the countdown so a click has time to land.
     private var countdownDeadline: Date?
@@ -274,23 +289,13 @@ final class IslandController {
         return presentationScreen
     }
 
-    /// Offscreen layout is the expensive part of a size change: each probe builds a
-    /// hosting view and lays the SwiftUI tree out. Both results only depend on which
-    /// item is showing, the phase and the width, so they are kept until one of
-    /// those changes.
+    /// The collapsed banner's height depends on its text, so it is measured by laying the
+    /// real view out offscreen, which is the expensive part of a size change. The result
+    /// only depends on which item is showing and the width, so it is kept until one of
+    /// those changes. The list needs no probe: its height is arithmetic on the rows.
     private struct MeasurementKey: Equatable {
         let itemId: Int64
-        let expanded: Bool
         let width: CGFloat
-        /// The list grows with its rows, so the count belongs in the key: a queue of
-        /// four and a queue of nine are different heights.
-        let rowCount: Int
-        /// An opened row is taller than a closed one, so which row is open belongs in
-        /// the key too.
-        let detailRow: Int64?
-        /// The cap from the Max pills setting: the same rows under another cap are another
-        /// height.
-        let maxHeight: CGFloat
     }
 
     private var heightCache: (key: MeasurementKey, height: CGFloat)?
@@ -307,27 +312,18 @@ final class IslandController {
     }
 
     private var targetHeight: CGFloat {
-        let expanded = model.phase == .expanded
-        guard let item = model.item else {
-            guard expanded else { return IslandMetrics.collapsedHeight }
-            return measuredContentHeight(fallback: IslandLayout.queueRowHeight + IslandMetrics.topMargin + 12)
-        }
-        let key = MeasurementKey(
-            itemId: item.id,
-            expanded: expanded,
-            width: targetWidth,
-            rowCount: expanded ? model.rows.count : 1,
-            detailRow: expanded ? model.detailRowID : nil,
-            maxHeight: expanded ? model.listMaxHeight : 0
-        )
+        // The open list is as tall as its rows say, with or without an item showing.
+        if model.phase == .expanded { return ceil(model.listWindowHeight) }
+        guard let item = model.item else { return IslandMetrics.collapsedHeight }
+        let key = MeasurementKey(itemId: item.id, width: targetWidth)
         if let cache = heightCache, cache.key == key { return cache.height }
-        let height = measuredContentHeight(fallback: expanded ? 180 : IslandMetrics.collapsedHeight)
+        let height = measuredContentHeight(fallback: IslandMetrics.collapsedHeight)
         heightCache = (key, height)
         return height
     }
 
     /// Measures the real SwiftUI content offscreen, so the panel is exactly as tall
-    /// as the text and controls need and never carries empty space.
+    /// as the text needs and never carries empty space.
     private func measuredContentHeight(fallback: CGFloat) -> CGFloat {
         let probe = NSHostingView(rootView: IslandContent(model: model).frame(width: targetWidth))
         probe.layoutSubtreeIfNeeded()
@@ -373,6 +369,16 @@ final class IslandController {
         panel.contentMinSize = NSSize(width: 0, height: 0)
         panel.minSize = NSSize(width: 0, height: 0)
         panel.contentView = content
+        panel.acceptsMouseMovedEvents = true
+        content.onPointerMoved = { [weak self] in self?.updatePointerHit() }
+        // The controller lives as long as the app, so this observer is never removed.
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.screenParametersChanged() }
+        }
         content.handlePillClicks(
             isCollapsed: { [weak model] in model?.phase == .collapsed },
             onClick: { [weak self] count in
@@ -407,8 +413,10 @@ final class IslandController {
             guard self.model.phase == .expanded else { return }
             // A scroll over a list that has somewhere to go scrolls the rows. Only a
             // list that fits whole gives the gesture away, and then it opens the row
-            // under the pointer so the rest of the text can be read in the glass.
-            guard !self.listIsScrollable else { return }
+            // under the pointer so the rest of the text can be read in the glass. A row
+            // that is already open can always be closed again, even when opening it made
+            // the list taller than it fits.
+            guard !self.listIsScrollable || self.model.detailRowID != nil else { return }
             let row = self.rowUnderPointer()
             self.logger.info("detail: swipe down, row \(row ?? -1, privacy: .public)")
             self.model.toggleDetail(for: row)
@@ -426,9 +434,6 @@ final class IslandController {
         // screen can leave a paused countdown behind. A leftover pause would mean the
         // next pill started with time already missing, or no longer dismissed at all.
         cancelCollapse()
-        model.isPointerInside = false
-        hoverScale = 1
-        entryEndsAt = nil
         panel.ignoresMouseEvents = false
         panel.orderOut(nil)
         // The layer must not keep the exit state while the panel is down: a later show
@@ -454,8 +459,9 @@ final class IslandController {
             // glass goes back to full size and full opacity. Without this the window
             // stayed open and empty until the next click outside.
             if closing {
-                content.setPresented(scale: 1, opacity: 1)
-                model.presentScale = 1
+                // Back to full size and strength from where the shrink had got to, not from
+                // a jump: the running exit animations are replaced, not painted over.
+                content.animateScale(to: 1, duration: IslandMotion.duration, fade: (from: nil, to: 1))
             }
             closeTask?.cancel()
             closeTask = nil
@@ -465,16 +471,12 @@ final class IslandController {
         closing = false
         closeTask?.cancel()
         closeTask = nil
+        // The screen is chosen before anything is measured against it: the list cap below
+        // and the placement further down must both be for the screen the island opens on,
+        // not for the one it was last on.
+        if wasHidden { presentationScreen = activeScreen }
         let desiredWidth = targetWidth
-        if model.phase == .expanded {
-            // As many rows as Settings says, whatever the screen: the cap is the layout's, and
-            // the screen only limits it when that many rows would not fit under the menu bar.
-            let screenRoom = (currentScreen?.visibleFrame.height ?? 900) - 80
-            model.listMaxHeight = max(
-                IslandLayout.maxListHeight(visibleRows: 1),
-                min(IslandLayout.maxListHeight(visibleRows: visibleRows()), screenRoom)
-            )
-        }
+        updateListCap()
         let desiredHeight = targetHeight
         let expandedNow = model.phase == .expanded
         if expandedNow { lastExpandedHeight = desiredHeight }
@@ -487,8 +489,6 @@ final class IslandController {
         if wasHidden {
             // Present: the panel takes the content's size at once and the content
             // scales up from the top centre. The window is never resized per frame.
-            presentationScreen = activeScreen
-            model.presentScale = 0
             snapTask?.cancel()
             snapTask = nil
             // The window takes the content size before the content knows it, so the
@@ -507,8 +507,6 @@ final class IslandController {
             // edge and the movement could not be seen.
             let restY = panel.frame.origin.y
             panel.setFrameOrigin(NSPoint(x: panel.frame.origin.x, y: restY + IslandMotion.entryLift))
-            hoverScale = 1
-            entryEndsAt = Date.now.addingTimeInterval(IslandMotion.pillInDuration)
             panel.orderFrontRegardless()
             startPointerTracking()
             startAssertions()
@@ -519,7 +517,6 @@ final class IslandController {
                 fade: (from: 0, to: 1)
             )
             slidePanel(toY: restY, duration: IslandMotion.pillInDuration)
-            model.presentScale = 1
             logger.info("island shown, monitors \(self.monitors.count)")
             return
         }
@@ -530,13 +527,33 @@ final class IslandController {
         let union = unionSize(targetHeight: desiredHeight, expandedNow: expandedNow)
         place(width: union.width, height: union.height)
         panel.hasShadow = false
-        startAssertions()
         // Only now, with the window already at its union size, may the content change
         // width. Setting it first drew a frame of the new width inside the old, narrower
         // window: 62 pt too wide on each side, clipped, which read as the island being
         // dragged in from one edge.
         model.contentWidth = desiredWidth
         scheduleSnap(width: desiredWidth, height: desiredHeight)
+    }
+
+    /// How tall the open list may be: as many rows as Settings says, whatever the screen.
+    /// The screen only limits it when that many rows would not fit under the menu bar.
+    private func updateListCap() {
+        guard model.phase == .expanded else { return }
+        let screenRoom = (currentScreen?.visibleFrame.height ?? 900) - 80
+        model.listMaxHeight = max(
+            IslandLayout.maxListHeight(visibleRows: 1),
+            min(IslandLayout.maxListHeight(visibleRows: visibleRows()), screenRoom)
+        )
+    }
+
+    /// A display came or went, the resolution changed or the menu bar was set to hide.
+    /// The list has no timeout, so it can be open through any of them: it is measured and
+    /// placed again for the screen as it is now.
+    private func screenParametersChanged() {
+        guard panel.isVisible, !closing, model.item != nil || model.phase == .expanded else { return }
+        updateListCap()
+        heightCache = nil
+        place(width: targetWidth, height: targetHeight)
     }
 
     /// The scale that draws the island `IslandMotion.entryStartWidth` points wide, used
@@ -557,8 +574,7 @@ final class IslandController {
         } else {
             // Collapsing: the list is gone from the model, so its last measured height
             // is what the window must still hold while the content shrinks.
-            expandedHeight = lastExpandedHeight
-                ?? (model.listHeight + IslandMetrics.topMargin + 12)
+            expandedHeight = lastExpandedHeight ?? ceil(model.listWindowHeight)
         }
         let expanded = CGSize(
             width: IslandLayout.listWidth,
@@ -571,10 +587,13 @@ final class IslandController {
     /// has had its 0.30 s.
     private func scheduleSnap(width: CGFloat, height: CGFloat) {
         snapTask?.cancel()
+        startAssertions()
         snapTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(IslandGeometry.snapDelay))
             guard let self, !Task.isCancelled else { return }
-            guard self.model.item != nil else { return }
+            // Done: the frame clock may stop once this has run, and nothing is pending.
+            defer { self.snapTask = nil }
+            guard self.model.item != nil || self.model.phase == .expanded else { return }
             self.place(width: width, height: height)
             // A transparent window paints no shadow of its own shape, so AppKit drew one
             // around the whole empty rectangle: a black blob behind the list. Only the
@@ -678,7 +697,10 @@ final class IslandController {
     /// shrink and the item leaves the model only once the panel is down. Clearing it
     /// first emptied the hosted tree mid animation and the island vanished.
     private func dismissIsland() {
-        if panel.isVisible, !closing {
+        // A close already under way finishes on its own. Dismissing the model now would
+        // empty the island in the middle of its shrink.
+        if closing { return }
+        if panel.isVisible {
             beginClose(dismissing: true)
         } else {
             model.dismiss()
@@ -710,10 +732,11 @@ final class IslandController {
             duration: IslandMotion.duration,
             fade: (from: nil, to: 0)
         )
-        if let restY = restOriginY(height: panel.frame.height) {
-            slidePanel(toY: restY + IslandMotion.entryLift, duration: IslandMotion.duration)
-        }
-        model.presentScale = 0
+        // The lift goes up from where the window is heading, not from where the phase says it
+        // rests: a list that was cleared has already left the expanded phase, and its
+        // window sits at the menu bar's edge, not a margin below it.
+        let baseY = panelSlide?.toY ?? panel.frame.origin.y
+        slidePanel(toY: baseY + IslandMotion.entryLift, duration: IslandMotion.duration)
         closeTask?.cancel()
         // The panel leaves exactly when the shrink ends, so the whole exit is 0.30 s.
         let settle = IslandMotion.duration
@@ -722,7 +745,6 @@ final class IslandController {
             guard let self, !Task.isCancelled else { return }
             self.hidePanel()
             self.closing = false
-            self.model.presentScale = 0
             if dismissing { self.model.dismiss() }
             // Only now, with the panel off screen, may the next item come up. The
             // short beat keeps the close and the entry from landing in the same
@@ -733,11 +755,14 @@ final class IslandController {
         }
     }
 
-    // MARK: - Per frame assertion
+    // MARK: - Frame clock
 
-    /// Every frame the window is up, the window must hold the content it is showing.
-    /// A clip is invisible in a screenshot and obvious here: it means the union frame
-    /// was too small or the snap came too early.
+    /// While the window moves or snaps, every frame does three things: steps the lift,
+    /// tests the pointer against the form (the island can move under a still pointer),
+    /// and checks that the window holds the content it is showing. A clip is invisible in
+    /// a screenshot and obvious here: it means the union frame was too small or the snap
+    /// came too early. The clock stops by itself when nothing is moving, so a banner at
+    /// rest or an open list costs no frame callbacks at all.
     private func startAssertions() {
         guard assertionLink == nil, let view = panel.contentView else { return }
         let link = view.displayLink(target: self, selector: #selector(assertionTick))
@@ -750,13 +775,14 @@ final class IslandController {
         assertionLink = nil
     }
 
-    /// Read once: this tick runs on every frame, and scanning the argument list there
-    /// was work for nothing.
+    /// Read once: the tick runs on every frame while the window moves, and scanning the
+    /// argument list there was work for nothing.
     private static let probeMorph = ProcessInfo.processInfo.arguments.contains("--probe-morph")
 
     @objc private func assertionTick() {
         guard panel.isVisible else { return }
         advancePanelSlide()
+        updatePointerHit()
         // `presentedScale` asks Core Animation for a copy of the presentation layer, so
         // it is only read when the probe is on. The clip check below needs no scale.
         if Self.probeMorph {
@@ -769,11 +795,13 @@ final class IslandController {
             }
         }
         let content = CGSize(width: model.contentWidth, height: contentHeight)
-        guard content.height > 1 else { return }
-        guard !IslandGeometry.holds(content: content, in: panel.frame.size) else { return }
-        logger.error(
-            "morph clip: window \(Int(self.panel.frame.width))x\(Int(self.panel.frame.height)), content \(Int(content.width))x\(Int(content.height))"
-        )
+        if content.height > 1, !IslandGeometry.holds(content: content, in: panel.frame.size) {
+            logger.error(
+                "morph clip: window \(Int(self.panel.frame.width))x\(Int(self.panel.frame.height)), content \(Int(content.width))x\(Int(content.height))"
+            )
+        }
+        // Nothing moving and no snap waiting: the next change starts the clock again.
+        if panelSlide == nil, snapTask == nil { stopAssertions() }
     }
 
     // MARK: - Pointer and hit shape
@@ -784,8 +812,8 @@ final class IslandController {
     private func makeMonitors() -> [Any] {
         var made: [Any?] = []
 
-        // Mouse movement needs no accessibility grant, which is why the shape test is
-        // driven by these and a timer rather than by tracking areas inside the panel.
+        // Mouse movement needs no accessibility grant. These see the moves that go to other
+        // apps; the moves that land on the island itself come through its tracking area.
         for mask in [NSEvent.EventTypeMask.mouseMoved, .leftMouseDragged] {
             made.append(NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] _ in
                 self?.updatePointerHit()
@@ -796,7 +824,7 @@ final class IslandController {
         // It never opens the app: that is the island's own click.
         made.append(NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             guard let self, self.model.item != nil || self.model.phase == .expanded else { return }
-            if self.panel.frame.contains(NSEvent.mouseLocation) { return }
+            if self.isOverForm(NSEvent.mouseLocation) { return }
             self.logger.info("dismiss: click outside the island")
             self.dismissIsland()
         })
@@ -807,7 +835,7 @@ final class IslandController {
         made.append(NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] _ in
             guard let self, self.panel.isVisible, self.model.item != nil else { return }
             let point = NSEvent.mouseLocation
-            guard self.panel.frame.contains(point) else { return }
+            guard self.isOverForm(point) else { return }
             self.hitLogger.notice(
                 "click passed through: \(Int(point.x)),\(Int(point.y)) reached \(self.panel.ignoresMouseEvents ? "the app behind" : "the panel", privacy: .public)"
             )
@@ -821,7 +849,7 @@ final class IslandController {
             guard let self else { return event }
             let point = NSEvent.mouseLocation
             let expanded = self.model.phase == .expanded
-            let inside = IslandHitShape.contains(point: point, in: self.panel.frame, expanded: expanded)
+            let inside = self.isOverForm(point)
             self.hitLogger.info(
                 "mouseDown \(Int(point.x)),\(Int(point.y)) form \(expanded ? "list" : "pill", privacy: .public) \(inside ? "inside" : "outside", privacy: .public)"
             )
@@ -838,62 +866,43 @@ final class IslandController {
 
     private func startPointerTracking() {
         monitors.activate()
-        guard pointerTimer == nil else { return }
-        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
-            // A timer on the main run loop fires on the main thread.
-            MainActor.assumeIsolated { self?.updatePointerHit() }
-        }
-        timer.tolerance = 1.0 / 120.0
-        RunLoop.main.add(timer, forMode: .common)
-        pointerTimer = timer
+        guard !isTrackingPointer else { return }
+        isTrackingPointer = true
         updatePointerHit()
         hitLogger.info("pointer tracking on, monitors \(self.monitors.count)")
     }
 
     private func stopPointerTracking() {
         monitors.deactivate()
-        guard pointerTimer != nil else { return }
-        pointerTimer?.invalidate()
-        pointerTimer = nil
+        guard isTrackingPointer else { return }
+        isTrackingPointer = false
         panel.ignoresMouseEvents = false
         hitLogger.info("pointer tracking off")
     }
 
-    /// Pass through uses the exact shape, no margin: one point outside the visible edge
-    /// belongs to the app behind. The margin belongs to hit testing, which only runs
-    /// once a click already reached the panel.
-    private func updatePointerHit() {
-        guard pointerTimer != nil, panel.isVisible else { return }
-        let point = NSEvent.mouseLocation
-        let inside = IslandHitShape.contains(
+    /// Whether a point on screen is over the drawn island: the banner, or the open list's
+    /// rows. The exact shape, with no margin: one point outside the visible edge belongs
+    /// to the app behind. The margin belongs to hit testing, which only runs once a click
+    /// already reached the panel.
+    private func isOverForm(_ point: NSPoint, margin: CGFloat = 0) -> Bool {
+        IslandHitShape.contains(
             point: point,
             in: panel.frame,
             expanded: model.phase == .expanded,
-            margin: 0
+            margin: margin
         )
+    }
+
+    /// Follows the pointer: clicks pass through to the app behind everywhere outside the
+    /// form, and a pointer resting on the form holds the countdown. Called when the pointer
+    /// moves (global monitors for moves that go to other apps, the tracking area for moves
+    /// over the island) and on every frame while the island moves under a still pointer.
+    private func updatePointerHit() {
+        guard isTrackingPointer, panel.isVisible else { return }
+        let inside = isOverForm(NSEvent.mouseLocation)
         let shouldIgnore = !inside
-        // The tick runs 60 times a second. Assigning the same value would still
-        // invalidate every view that reads it, so the write happens only on a change.
-        if model.isPointerInside != inside {
-            model.isPointerInside = inside
-        }
-        // Hover lifts the whole island a fraction, through the same layer transform, so
-        // the glass cannot separate from its content.
-        // Only when the target changes, and never during the entry. This ran on every
-        // tick before, and each call replaced the running animation on the same key
-        // path: the entry was cut short and the island crept to full size for half a
-        // second instead of 0.30 s. The entry gate is a date, not a layer query, so the
-        // tick does not ask Core Animation for the presentation layer every frame.
-        let entryDone = entryEndsAt.map { Date.now >= $0 } ?? true
-        if model.phase == .collapsed, model.presentScale == 1, !closing, entryDone {
-            let target: CGFloat = inside ? IslandMotion.hoverScale : 1
-            if abs(target - hoverScale) > 0.0005 {
-                hoverScale = target
-                content.animateScale(to: target, duration: IslandMotion.duration)
-            }
-        }
-        // Both calls are idempotent, so they run on every tick and cover the case where
-        // the island appears under a pointer that was already in place.
+        // Both calls are idempotent, so they cover the case where the island appears
+        // under a pointer that was already in place.
         if inside {
             pauseCountdown()
         } else {
@@ -913,10 +922,7 @@ final class IslandController {
         // A morph sets the frame outright, so a lift still in flight must not fight it.
         panelSlide = nil
         let bounds = screen.frame
-        // The window is a little larger than the island, to the sides and below, so the
-        // hover growth stays inside it. The island is centred and anchored at the top.
-        let slack = IslandMotion.hoverSlack
-        let size = NSSize(width: max(0, width) + 2 * slack, height: max(0, height) + slack)
+        let size = NSSize(width: max(0, width), height: max(0, height))
         let rect = NSRect(
             x: bounds.midX - size.width / 2,
             y: restOriginY(height: size.height) ?? bounds.maxY,
@@ -970,6 +976,7 @@ final class IslandController {
     private func slidePanel(toY y: CGFloat, duration: TimeInterval) {
         logger.info("slide \(Int(self.panel.frame.origin.y), privacy: .public) to \(Int(y), privacy: .public)")
         panelSlide = PanelSlide(fromY: panel.frame.origin.y, toY: y, start: .now, duration: duration)
+        startAssertions()
     }
 
     /// One step of the lift, on the same clock and curve as the layer animation.
@@ -990,12 +997,6 @@ final class IslandController {
         panel.setFrameOrigin(NSPoint(x: panel.frame.origin.x, y: y))
     }
 
-    /// True when the list has more rows than fit. A scroll gesture then belongs to the
-    /// list, not to the dismiss gesture.
-    /// Read by the morph probe, and by anything else that needs to know what the
-    /// window actually became after AppKit had its say.
-    var windowSize: CGSize { panel.frame.size }
-
     /// The window frame and where the content sits inside it.
     var probeGeometry: (frame: NSRect, hosting: NSRect, contentWidth: CGFloat, scale: CGFloat) {
         (panel.frame, content.hostingFrame, model.contentWidth, content.presentedScale)
@@ -1004,30 +1005,15 @@ final class IslandController {
     private var lastLoggedScale: CGFloat = 1
     private var lastLoggedOriginY: CGFloat = 0
     private var panelSlide: PanelSlide?
-    /// The scale the hover is currently aiming at, so a tick that changes nothing does
-    /// not restart the animation.
-    private var hoverScale: CGFloat = 1
-    /// When the entry scale is over. Hover waits for it, and a date is cheaper to read
-    /// on every tick than the layer's presentation value.
-    private var entryEndsAt: Date?
-
+    /// True when the list has more rows than fit. A scroll gesture then belongs to the
+    /// list, not to the dismiss gesture.
     private var listIsScrollable: Bool { model.phase == .expanded && model.listScrolls }
 
-    /// Which row the pointer is over in the open list, walking the same heights the
-    /// rows draw with, and the gap between them. It does not know the scroll offset, so on a
-    /// scrolled list it names the row as if the list were at its top. Nil when the pointer
-    /// is above the first row or below the last.
+    /// Which row the pointer is over in the open list, from where the rows are drawn right
+    /// now, so a scrolled list names the row under the pointer and not the one that would
+    /// be there at the top. Nil in the gaps, above the first row and under the last.
     private func rowUnderPointer() -> Int64? {
         guard model.phase == .expanded else { return nil }
-        // The first row starts below the bar by the list's top padding.
-        var distance = (panel.frame.maxY - NSEvent.mouseLocation.y) - (IslandMetrics.topMargin)
-        guard distance >= 0 else { return nil }
-        let heights = model.rowHeights
-        let rows = model.rows
-        for (index, height) in heights.enumerated() where index < rows.count {
-            if distance < height { return rows[index].id }
-            distance -= height + IslandLayout.rowSpacing
-        }
-        return nil
+        return model.rowID(atListY: panel.frame.maxY - NSEvent.mouseLocation.y)
     }
 }
