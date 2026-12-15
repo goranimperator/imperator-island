@@ -1,10 +1,12 @@
-# Imperator Island
+<p align="center"><img src="docs/icon.png" width="128" alt="Imperator Island icon"></p>
 
-A menu bar app for macOS that shows notifications from every app as an iPhone style banner under the menu bar, and opens the app that sent one when you click it.
+<h1 align="center">Imperator Island</h1>
 
-Requires macOS 27.2 or later. Built and tested on macOS 27.2 only.
+<p align="center">A macOS menu bar app that shows notifications from every app as an iPhone style banner under the menu bar, and opens the app that sent one when you click it.</p>
 
-Install at your own risk. The app is not notarized and carries no Apple Developer signature, so macOS cannot vouch for it. It is provided as is, with no warranty, under the MIT license.
+<p align="center">Requires macOS 27.2 or later. Built and tested on macOS 27.2 only.</p>
+
+<p align="center">Install at your own risk. The app is not notarized and carries no Apple Developer signature, so macOS cannot vouch for it. It is provided as is, with no warranty, under the MIT license.</p>
 
 ## Install
 
