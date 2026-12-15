@@ -7,13 +7,9 @@ final class IslandPanel: EscapablePanel {
     var onScrollClose: (() -> Void)?
     var onScrollExpand: (() -> Void)?
 
-    /// Liquid Glass draws its lit, refracting look only in a window that has an active
-    /// appearance, which AppKit gives windows of the frontmost app. The island belongs to
-    /// an accessory app that is almost never frontmost, so by default its glass is drawn
-    /// flat and frosted. These are the questions AppKit and the glass ask the window about
-    /// it (private selectors); answering yes keeps the glass lit without taking the
-    /// keyboard from the app the user is in. If a later macOS stops asking, the glass just
-    /// falls back to the frosted look.
+    /// Without these two private answers the glass of a window in a background app is drawn
+    /// flat and frosted. BrandBook section 24.2 has the why and the measurements. If a later
+    /// macOS stops asking, the glass falls back to the frosted look and nothing else breaks.
     @objc(_hasActiveAppearance) func islandHasActiveAppearance() -> Bool { true }
     @objc(_hasActiveAppearanceIgnoringKeyFocus) func islandHasActiveAppearanceIgnoringKeyFocus() -> Bool { true }
 

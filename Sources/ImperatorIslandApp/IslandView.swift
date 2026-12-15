@@ -322,13 +322,11 @@ private struct UnfoldRow: ViewModifier {
 }
 
 /// Keeps a row's frame where the controller can read it, and fades the row to nothing
-/// before it reaches Clear all. Liquid Glass is composited by the window server and ignores
-/// a SwiftUI mask, so a mask over the rows faded their text and left the glass cut at the
-/// edge. Opacity is applied to the row itself, which takes the glass with it. A row is
-/// whole while its bottom is more than the gap above the button, and at opacity 0 once its
-/// bottom reaches the button's top, so no row is ever visible behind the button. With the
-/// list at its full height the chosen number of rows are whole at the top of the scroll and
-/// at the bottom of it. At the top the list is cut by the menu bar's edge.
+/// before it reaches Clear all (BrandBook section 24.4: glass ignores a mask, so the row's
+/// own opacity does it). A row is whole while its bottom is more than the gap above the
+/// button, and at opacity 0 once its bottom reaches the button's top. With the list at its
+/// full height the chosen number of rows are whole at the top of the scroll and at the
+/// bottom of it. At the top the list is cut by the menu bar's edge.
 private struct EdgeFadeRow: ViewModifier {
     nonisolated static let space = "listViewport"
 
@@ -452,15 +450,10 @@ private struct QueueRow: View {
     }
 }
 
-/// The glass of a banner or a row, in the background the user chose in Settings: Glass is
-/// `.clear` tinted as far as the system's Liquid Glass slider says, Frost is `.regular`,
-/// which always frosts, and Dark frost is Frost over a dark fill. A thin lit rim goes on
-/// top of all three, the way an iPhone banner has one: a gradient, brighter at the top, so
-/// the edge reads as light catching glass and not as an outline.
-///
-/// The tint is a glass tint for Glass only. The dark fill is drawn by SwiftUI inside the
-/// shape, because a glass tint is painted over the whole window rectangle by the window
-/// server, outside the rounded shape.
+/// The glass of a banner or a row, in the background chosen in Settings (BrandBook section
+/// 24.3): Glass is `.clear` tinted by the system's Liquid Glass slider, Frost is `.regular`,
+/// Dark frost is Frost over a dark fill drawn by SwiftUI inside the shape. A thin lit rim
+/// goes on top of all three, brighter at the top, so the edge reads as light catching glass.
 struct BannerGlass: ViewModifier {
     let radius: CGFloat
     @AppStorage(IslandBackground.storageKey) private var storedBackground = IslandBackground.default.rawValue

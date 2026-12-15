@@ -18,6 +18,15 @@ node ~/.claude/skills/unlazy/scripts/gate-check.mjs --status GATES.md
 - `Sources/IslandCore`: everything testable without a window server. `IslandQueue` holds the queue, history and held arrivals; `NotificationDatabase` reads the store through one snapshot per read; `NotificationCenterReset` is the Clear all sequence; `ScrollGesture`, `MonitorScope`, `ReleaseVersion`, `SettingsMigration`.
 - `Sources/ImperatorIslandApp`: AppKit and SwiftUI shell. `IslandModel` mirrors `IslandQueue`; `IslandController` owns the panel; `StatusItemController` owns the icon and menu bar gestures.
 
+## Liquid Glass
+
+The rules for the glass are BrandBook section 24, not repeated here: the two private selectors on the panel (24.2, `IslandPanel` overrides them), Glass, Frost and Dark frost and the `NSGlassTintAmount` mapping (24.3), opacity, masks and `GlassEffectContainer` (24.4), the overlay window (24.5), and how to re-measure (24.6). What is specific to this app:
+
+- The choice is Settings, Background (`islandBackground`, `IslandBackground`, default `glass`). `BannerGlass` applies it to the banner, the rows, the empty list and Clear all.
+- The list is outside any `GlassEffectContainer`, so each row fades by its own opacity (`EdgeFadeRow`). The single banner is inside one, flattened with `compositingGroup`.
+- The list window's top edge is the menu bar's lower edge (`IslandController.menuBarHeight(of:)`, from `visibleFrame`, not `NSStatusBar.system.thickness`).
+- After each macOS update, look at the banner with another app in front: if AppKit stops asking the private selectors, the glass turns frosted without any error.
+
 ## Rules
 
 - Bundle id is `com.goranimperator.ImperatorIsland`, also the log subsystem (`AppIdentity`). The old `com.goran.ImperatorIsland` lives only in `DefaultsMigration.swift`.
