@@ -98,7 +98,11 @@ dist: check-version
 	/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(VERSION)" "$(APP)/Contents/Info.plist"
 	/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $(BUILD_NUMBER)" "$(APP)/Contents/Info.plist"
 	codesign --force --sign "$(SIGN_IDENTITY)" "$(APP)"
-	ditto -c -k --sequesterRsrc --keepParent "$(APP)" "$(ZIP)"
+	rm -rf "$(DIST)/stage"
+	mkdir -p "$(DIST)/stage"
+	cp -R "$(APP)" "$(DIST)/stage/$(APP_NAME).app"
+	ditto -c -k --sequesterRsrc --keepParent "$(DIST)/stage/$(APP_NAME).app" "$(ZIP)"
+	rm -rf "$(DIST)/stage"
 	@echo "Packaged: $(ZIP)"
 
 # Bump version, commit, tag, push, publish the GitHub release with the zip attached.
