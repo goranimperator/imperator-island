@@ -452,17 +452,31 @@ private struct QueueRow: View {
     }
 }
 
-/// The glass of a banner or a row: the system's Liquid Glass, `.clear` with a light dark
-/// tint for legibility, and a thin lit rim the way an iPhone banner has one. The rim is a
-/// gradient, brighter at the top, so the edge reads as light catching glass and not as an
-/// outline.
+/// The glass of a banner or a row, in the background the user chose in Settings: Glass is
+/// `.clear` tinted as far as the system's Liquid Glass slider says, Frost is `.regular`,
+/// which always frosts, and Dark frost is Frost over a dark fill. A thin lit rim goes on
+/// top of all three, the way an iPhone banner has one: a gradient, brighter at the top, so
+/// the edge reads as light catching glass and not as an outline.
+///
+/// The tint is a glass tint for Glass only. The dark fill is drawn by SwiftUI inside the
+/// shape, because a glass tint is painted over the whole window rectangle by the window
+/// server, outside the rounded shape.
 struct BannerGlass: ViewModifier {
     let radius: CGFloat
+    @AppStorage(IslandBackground.storageKey) private var storedBackground = IslandBackground.default.rawValue
+    /// The system's Liquid Glass slider, read live from the global domain.
+    @AppStorage("NSGlassTintAmount") private var systemGlassAmount: Double = 0
+
+    private var background: IslandBackground { .resolve(storedBackground) }
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let glass: Glass = background == .glass
+            ? .clear.tint(Color.black.opacity(IslandBackground.glassTint(systemAmount: systemGlassAmount)))
+            : .regular
         content
-            .glassEffect(.clear.tint(Color.black.opacity(0.15)), in: shape)
+            .background { shape.fill(Color.black.opacity(background.fillOpacity)) }
+            .glassEffect(glass, in: shape)
             .overlay {
                 shape.strokeBorder(
                     LinearGradient(

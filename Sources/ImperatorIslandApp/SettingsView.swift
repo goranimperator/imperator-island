@@ -4,10 +4,11 @@ import SwiftUI
 
 struct SettingsView: View {
     /// The size of the settings window, which the window and the view both use.
-    static let size = CGSize(width: 560, height: 520)
+    static let size = CGSize(width: 560, height: 680)
 
     let app: AppDelegate
     @Bindable private var settings = AppSettings.shared
+    @AppStorage(IslandBackground.storageKey) private var background = IslandBackground.default.rawValue
 
     /// One page, no tabs. Which apps reach the island is decided in System Settings,
     /// under Notifications, so a switch for each app here only repeated that setting
@@ -15,51 +16,41 @@ struct SettingsView: View {
     var body: some View {
         general
             .frame(width: Self.size.width, height: Self.size.height)
+            // Imperator red for everything that draws a selection, a switch or a link, not
+            // the system accent.
+            .tint(AppColors.brand)
     }
 
     private var general: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 section("Display") {
-                    HStack(spacing: 10) {
-                        Text("Keep on screen")
-                            .font(.system(size: 13))
-                        Spacer(minLength: 0)
-                        Picker("Keep on screen", selection: $settings.displaySeconds) {
-                            ForEach(Array(AppSettings.allowedSeconds), id: \.self) { seconds in
-                                Text("\(seconds)s").tag(seconds)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .frame(width: 220)
-                        // The number rolls to its new value instead of swapping, so a
-                        // change reads as a change and not as a redraw.
-                        Text(verbatim: "\(settings.displaySeconds) s")
-                            .font(.system(size: 13, weight: .semibold).monospacedDigit())
-                            .contentTransition(.numericText())
-                            .animation(.snappy, value: settings.displaySeconds)
-                            .frame(width: 34, alignment: .trailing)
-                    }
-                    Text("The island collapses on its own after this many seconds. A preview opened with a swipe down stays until you close it.")
+                    ChoiceButtons(
+                        title: "Keep on screen",
+                        choices: AppSettings.allowedSeconds.map { (id: $0, title: "\($0)s") },
+                        selection: $settings.displaySeconds
+                    )
+                    Text("The banner collapses on its own after this many seconds. An open list stays until you close it.")
                         .font(.system(size: 10))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    HStack(spacing: 10) {
-                        Text("Max pills")
-                            .font(.system(size: 13))
-                        Spacer(minLength: 0)
-                        Picker("Max pills", selection: $settings.visibleRows) {
-                            ForEach(IslandLayout.visibleRowChoices, id: \.self) { rows in
-                                Text("\(rows)").tag(rows)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .frame(width: 220)
-                    }
+                    ChoiceButtons(
+                        title: "Max pills",
+                        choices: IslandLayout.visibleRowChoices.map { (id: $0, title: "\($0)") },
+                        selection: $settings.visibleRows
+                    )
                     Text("The list shows this many pills at once. With more, it scrolls; with fewer, all of them show and the list does not scroll.")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    ChoiceButtons(
+                        title: "Background",
+                        choices: IslandBackground.allCases.map { (id: $0.rawValue, title: $0.title) },
+                        selection: $background
+                    )
+                    Text("Glass is clear Liquid Glass and follows the Liquid Glass slider in System Settings, Appearance. Frost is frosted glass. Dark frost is frosted glass over a dark fill.")
                         .font(.system(size: 10))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -73,7 +64,7 @@ struct SettingsView: View {
                 section("Access") {
                     HStack(spacing: 8) {
                         Image(systemName: app.state.isReady ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                            .foregroundStyle(app.state.isReady ? Color.green : Color.orange)
+                            .foregroundStyle(app.state.isReady ? AppColors.brand : AppColors.error)
                         Text(verbatim: app.state.sentence)
                             .font(.system(size: 12, weight: .medium))
                         Spacer(minLength: 0)
