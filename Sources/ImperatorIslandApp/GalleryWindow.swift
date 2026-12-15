@@ -30,7 +30,7 @@ enum GalleryWindow {
         Sample("com.apple.mail", "Mail", "Anna Lindqvist", "Re: Offert Q1", "Hej Goran, jag har tittat på siffrorna och det ser bra ut, men vi behöver prata om leveransdatumet innan vi går vidare."),
         Sample("com.apple.MobileSMS", "Messages", "Maja", "", "Kommer du till middagen ikväll?"),
         Sample("com.anthropic.claudefordesktop", "Claude", "Claude", "", "Task finished: the build passes and all 136 tests are green, ready for review whenever you are."),
-        Sample("com.apple.mail", "Mail", "Bounce finished", "Song: Imperator Theme", "Bounce to /Users/goran/Music/imperator-theme-bounce-final.wav"),
+        Sample("com.apple.mail", "Mail", "Bounce finished", "Song: Imperator Theme", "Bounce to ~/Music/imperator-theme-bounce-final.wav"),
         Sample("com.apple.Safari", "Safari", "Download complete", "", "report.pdf"),
         Sample("com.apple.mail", "Mail", "Peter Ek", "Fakturaunderlag november", "Bifogar underlaget, hör av dig om något saknas."),
         Sample("com.apple.MobileSMS", "Messages", "Sara", "", "Ok!"),

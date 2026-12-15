@@ -141,9 +141,9 @@ final class StatusItemController {
         }
     }
 
-    /// One click opens the menu. Two open the notification list, which is the only way
-    /// back to it once the pill has collapsed on its own. The first click of the pair
-    /// has already opened the menu, so the second closes it first.
+    /// One click opens the menu. Two open the notification list, and so does a scroll down
+    /// over the menu bar. The first click of a pair has already opened the menu, so the
+    /// second closes it first.
     func toggle() {
         if panel.isVisible {
             close()
@@ -279,9 +279,6 @@ final class StatusItemController {
     /// click. A click on the status item is left to the click overlay, which is the
     /// toggle.
     private func closeIfPointerOutside() {
-        // The Clear all question hangs off the panel as a sheet and can reach past its
-        // frame. A click on one of its buttons is not an outside click.
-        guard panel.attachedSheet == nil else { return }
         let pointer = NSEvent.mouseLocation
         if panel.frame.contains(pointer) { return }
         if let button = statusItem.button,

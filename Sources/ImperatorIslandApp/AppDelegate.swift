@@ -127,7 +127,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 probeNotification(
                     title: "Bounce finished",
                     subtitle: "Bounce",
-                    body: "Song: Imperator Theme. Bounce to /Users/goran/Music/imperator-theme-bounce-final.wav"
+                    body: "Song: Imperator Theme. Bounce to ~/Music/imperator-theme-bounce-final.wav"
                 ),
                 appName: "Mail"
             )
@@ -313,7 +313,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         watcher.checkNow()
     }
 
-    /// The menu bar's double click, scroll and swipe. The list always opens: with
+    /// The menu bar's double click and scroll. The list always opens: with
     /// nothing to show it is the empty list, which says so.
     func showNotificationList() {
         model?.showList()
