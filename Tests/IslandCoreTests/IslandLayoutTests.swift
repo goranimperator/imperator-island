@@ -75,12 +75,4 @@ struct IslandLayoutTests {
         #expect(tall > short)
         #expect(short >= IslandLayout.queueRowHeight)
     }
-
-    @Test("A drag is more than four points either way")
-    func dragSlop() {
-        let origin = CGPoint(x: 100, y: 100)
-        #expect(!IslandSwipe.hasMoved(from: origin, to: CGPoint(x: 104, y: 96)))
-        #expect(IslandSwipe.hasMoved(from: origin, to: CGPoint(x: 104.5, y: 100)))
-        #expect(IslandSwipe.hasMoved(from: origin, to: CGPoint(x: 100, y: 95)))
-    }
 }

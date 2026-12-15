@@ -50,7 +50,6 @@ A list stays open until you click outside, press Escape or scroll up in the menu
 | Right click | The menu, at once |
 | Scroll down, over the icon or anywhere in the menu bar | The notification list |
 | Scroll up | Closes the open list. A single banner is left alone |
-| Press and drag down | Nothing. The drag is never delivered to the app, see NOTES.md |
 
 The half second before the menu is deliberate: the app has to know the first click is not the start of a double click. The window is the app's own 0.5 s, not the system's double click setting, which can be nearly two seconds. Clicks are read by hand from a transparent view over the status button, because `clickCount` reports 1 for both clicks on macOS 27.
 

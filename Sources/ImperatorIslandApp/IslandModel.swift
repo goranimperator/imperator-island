@@ -68,7 +68,7 @@ final class IslandModel {
         apply(queue.expand())
     }
 
-    /// The menu bar's double click, scroll and swipe down. Opens the list whether the
+    /// The menu bar's double click and scroll. Opens the list whether the
     /// pill is on screen, still waiting in the queue, or already gone; with nothing at
     /// all it opens the empty list, which says so.
     func showList() {

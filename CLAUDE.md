@@ -32,7 +32,7 @@ The rules for the glass are BrandBook section 24, not repeated here: the two pri
 - Bundle id is `com.goranimperator.ImperatorIsland`, also the log subsystem (`AppIdentity`). The old `com.goran.ImperatorIsland` lives only in `DefaultsMigration.swift`.
 - Never `make install` from a session: the Full Disk Access grant belongs to the installed copy.
 - Never run Clear all, `--probe-clear`, `killall usernoted` or `deleteAllRecords` against the real store. Test the store on fixtures.
-- Every global event monitor lives in a `MonitorScope` that exists only while the island is on screen, except the menu bar press and scroll monitors, which are how the list opens.
+- Every global event monitor lives in a `MonitorScope` that exists only while the island is on screen, except the menu bar scroll monitors, which are how the list opens.
 - Never `git commit` or `git push` unless Goran says so in that message.
 - English only in files, comments and UI. No em dashes or en dashes anywhere.
 - Never use bare `Color.accentColor`; always `AppColors.brand`.

@@ -35,26 +35,4 @@ public enum IslandSwipe {
         if accumulated <= -threshold { return .expand }
         return nil
     }
-
-    /// How far a press has to travel down the menu bar, or down from the status item,
-    /// before its release counts as a swipe.
-    public static let swipeDistance: CGFloat = 12
-
-    /// The press and drag swipe: released at least `swipeDistance` lower than it
-    /// started, and more down than sideways. Screen coordinates, so y grows upwards.
-    /// The menu bar and the status item both ask this, so they agree on what a swipe is.
-    public static func isDownSwipe(from start: CGPoint, to end: CGPoint) -> Bool {
-        let sideways = abs(end.x - start.x)
-        let down = start.y - end.y
-        return down >= swipeDistance && sideways < down
-    }
-
-    /// Movement below this is hand jitter on a click, not a drag.
-    public static let dragSlop: CGFloat = 4
-
-    /// Whether a pointer has travelled far enough from where a press began to count as a
-    /// drag: more than `dragSlop` in either direction.
-    public static func hasMoved(from start: CGPoint, to end: CGPoint) -> Bool {
-        abs(end.x - start.x) > dragSlop || abs(end.y - start.y) > dragSlop
-    }
 }
