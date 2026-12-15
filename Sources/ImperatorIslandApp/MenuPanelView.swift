@@ -11,8 +11,6 @@ struct MenuPanelView: View {
         VStack(spacing: 0) {
             header
             Divider()
-            actionsBand
-            Divider()
             footer
         }
         .frame(width: MenuPanelMetrics.width)
@@ -30,17 +28,6 @@ struct MenuPanelView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-    }
-
-    private var actionsBand: some View {
-        HStack(spacing: 8) {
-            PanelButton(title: "Test notification") { app.testNotification() }
-            PanelButton(title: app.clearState.buttonTitle) { app.clearAll() }
-                .disabled(app.clearState == .clearing)
-                .help(app.clearState.helpText)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
     }
 
     private var footer: some View {
@@ -64,35 +51,5 @@ struct MenuPanelView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-    }
-}
-
-/// A real button surface: filled capsule, hairline border, brighter fill on hover.
-/// Plain text with a hover fade reads as a label, not as something clickable.
-private struct PanelButton: View {
-    let title: String
-    let action: () -> Void
-
-    @State private var hovering = false
-    @Environment(\.isEnabled) private var isEnabled
-
-    private let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
-
-    var body: some View {
-        Button(action: action) {
-            Text(title)
-                .font(.caption)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 6)
-                .background(shape.fill(Color.primary.opacity(hovering && isEnabled ? 0.16 : 0.08)))
-                .overlay(shape.strokeBorder(Color.primary.opacity(0.10), lineWidth: 1))
-                .contentShape(shape)
-        }
-        .buttonStyle(.plain)
-        .opacity(isEnabled ? 1 : 0.55)
-        .onHover { hovering = $0 }
-        .animation(HoverFade.animation, value: hovering)
-        .accessibilityAddTraits(.isButton)
     }
 }

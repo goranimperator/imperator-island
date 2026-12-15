@@ -17,7 +17,7 @@ Download the zip from Releases, unpack it and move `Imperator Island.app` to `/A
 
 ## Use
 
-The banner appears by itself. Click it to open the sender, double click it for the list. In the menu bar, double click the icon or scroll down over the bar to open the list; scroll up to close it. The menu has Test notification, Clear all, Open at Login, Settings, About and Quit.
+The banner appears by itself. Click it to open the sender, double click it for the list. In the menu bar, double click the icon or scroll down over the bar to open the list; scroll up to close it. The menu has Open at Login, Settings, About and Quit.
 
 ## What it does
 
@@ -66,7 +66,7 @@ Every banner and row is real Liquid Glass, 356 points wide, in the background ch
 
 ## Clear all
 
-Both Clear all buttons, the one in the list and the one in the menu, clear at once, with no question first, and it cannot be undone. They clear the whole notification centre, not just the rows the island is holding.
+The Clear all button in the list clears at once, with no question first, and it cannot be undone. They clear the whole notification centre, not just the rows the island is holding.
 
 - The queue empties and the reader's cursor resets, so the next notification is shown instead of skipped.
 - The app's own delivered notifications are removed.

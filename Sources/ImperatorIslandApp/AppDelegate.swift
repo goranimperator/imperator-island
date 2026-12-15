@@ -159,6 +159,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if arguments.contains("--gallery") {
             GalleryWindow.show()
         }
+        if arguments.contains("--settings") {
+            openSettings()
+        }
         if arguments.contains("--probe-morph") {
             runMorphProbe()
         }
@@ -363,13 +366,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Clear all
 
-    /// What the Clear all buttons draw while a clear runs or after one failed.
-    var clearState: IslandModel.ClearState {
-        model?.clearState ?? .idle
-    }
-
-    /// Clear all. Both buttons land here, with no question first. The queue empties at once and the notification centre
-    /// follows off the main thread; the buttons then say what the store says.
+    /// Clear all. The list button lands here, with no question first. The queue empties at once and the notification centre
+    /// follows off the main thread; the button then says what the store says.
     func clearAll() {
         guard let model, model.clearAll() else { return }
         Task { @MainActor in
@@ -399,14 +397,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         let view = SettingsView(app: self)
-        let window = NSWindow(
-            contentRect: NSRect(origin: .zero, size: SettingsView.size),
-            styleMask: [.titled, .closable, .miniaturizable],
-            backing: .buffered,
-            defer: false
-        )
+        // The window takes the form's height, so no scrollbar shows.
+        let hosting = NSHostingController(rootView: view)
+        hosting.sizingOptions = [.preferredContentSize]
+        let window = NSWindow(contentViewController: hosting)
+        window.styleMask = [.titled, .closable, .miniaturizable]
         window.title = AppIdentity.name
-        window.contentView = NSHostingView(rootView: view)
         window.center()
         window.isReleasedWhenClosed = false
         window.makeKeyAndOrderFront(nil)
