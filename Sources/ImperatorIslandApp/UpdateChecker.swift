@@ -200,7 +200,7 @@ struct UpdateRows: View {
                 Toggle("", isOn: $checkForUpdates)
                     .toggleStyle(.switch)
                     .scaleEffect(0.55, anchor: .trailing)
-                    .tint(AppColors.brand)
+                    .tint(Color(white: 0.55))
                     .labelsHidden()
                     .onChange(of: checkForUpdates) { _, on in
                         if on { checker.checkIfDue() }
@@ -211,7 +211,7 @@ struct UpdateRows: View {
             HStack(spacing: 8) {
                 Text(status)
                     .font(.caption)
-                    .foregroundStyle(checker.available == nil ? Color.secondary : AppColors.brand)
+                    .foregroundStyle(checker.available == nil ? Color.secondary : Color.primary)
                     .lineLimit(1)
                 Spacer()
                 if let available = checker.available {
