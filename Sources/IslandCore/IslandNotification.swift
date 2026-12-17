@@ -11,6 +11,8 @@ public struct IslandNotification: Identifiable, Equatable, Sendable {
     public let deliveredAt: Date
     /// Where a click goes inside the sending app, nil when the row does not say.
     public let link: URL?
+    /// The id of the same notification in Notification Center, nil for one the app made up.
+    public let centerID: UUID?
 
     public init(
         id: Int64,
@@ -19,7 +21,8 @@ public struct IslandNotification: Identifiable, Equatable, Sendable {
         subtitle: String,
         body: String,
         deliveredAt: Date,
-        link: URL? = nil
+        link: URL? = nil,
+        centerID: UUID? = nil
     ) {
         self.id = id
         self.bundleIdentifier = bundleIdentifier
@@ -28,6 +31,7 @@ public struct IslandNotification: Identifiable, Equatable, Sendable {
         self.body = body
         self.deliveredAt = deliveredAt
         self.link = link
+        self.centerID = centerID
     }
 
     /// The line the collapsed pill shows under the title. macOS puts the body on

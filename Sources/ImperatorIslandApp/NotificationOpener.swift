@@ -4,9 +4,11 @@ import os
 
 /// Bringing the user to the notification itself.
 ///
-/// When the row carries a link to the message, the mail or the session, the click opens it
-/// in the app that sent it (see `NotificationLink`). Other rows hold only text and a bundle
-/// identifier, and then the click raises the app with its windows.
+/// Three ways, the best one first. A row can carry a link to the message, the mail or the
+/// session, and the click opens it in the app that sent it (see `NotificationLink`). Else
+/// the same notification is pressed in Notification Center, out of sight, which works for
+/// every app but needs Accessibility (see `NotificationCenterPress`). Else the click raises
+/// the app with its windows.
 ///
 /// The island is a non-activating panel of an accessory app, so this app is never the
 /// active one when the click lands. `NSRunningApplication.activate()` is cooperative on
@@ -17,32 +19,67 @@ import os
 enum NotificationOpener {
     private static let logger = Logger(subsystem: AppIdentity.bundleIdentifier, category: "open")
 
-    static func open(bundleIdentifier: String, link: URL?) {
-        guard !bundleIdentifier.isEmpty else { return }
+    static func open(_ notification: IslandNotification, appName: String) {
+        guard !notification.bundleIdentifier.isEmpty else { return }
+        Task {
+            if await openLink(of: notification) { return }
+            if await pressInNotificationCenter(notification, appName: appName) { return }
+            await raise(notification.bundleIdentifier)
+        }
+    }
 
-        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) else {
-            logger.info("no app found for \(bundleIdentifier, privacy: .public)")
+    private static func openLink(of notification: IslandNotification) async -> Bool {
+        let sender = notification.bundleIdentifier
+        guard let link = notification.link,
+              let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: sender) else { return false }
+        do {
+            // Named, so a link in a row can never reach another app than its sender.
+            _ = try await NSWorkspace.shared.open([link], withApplicationAt: app, configuration: activating)
+            logger.notice("opened \(sender, privacy: .public) at the notification, by link")
+            return true
+        } catch {
+            logger.error("link failed for \(sender, privacy: .public): \(error.localizedDescription, privacy: .private)")
+            return false
+        }
+    }
+
+    private static func pressInNotificationCenter(_ notification: IslandNotification, appName: String) async -> Bool {
+        let sender = notification.bundleIdentifier
+        guard let id = notification.centerID else { return false }
+        guard NotificationCenterPress.isAllowed else {
+            logger.notice("no exact click for \(sender, privacy: .public): Accessibility is off")
+            return false
+        }
+        let right = NSScreen.screens.map(\.frame.maxX).max() ?? 0
+        switch await NotificationCenterPress.press(id, appName: appName, away: CGPoint(x: right + 200, y: 0)) {
+        case .pressed:
+            logger.notice("opened \(sender, privacy: .public) at the notification, by Notification Center")
+            return true
+        case .missing:
+            logger.notice("no exact click for \(sender, privacy: .public): not in Notification Center")
+            return false
+        case .unavailable(let reason):
+            logger.error("no exact click for \(sender, privacy: .public): \(reason, privacy: .public)")
+            return false
+        }
+    }
+
+    private static func raise(_ sender: String) async {
+        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: sender) else {
+            logger.notice("no app found for \(sender, privacy: .public)")
             return
         }
+        do {
+            _ = try await NSWorkspace.shared.openApplication(at: app, configuration: activating)
+            logger.notice("opened \(sender, privacy: .public)")
+        } catch {
+            logger.error("open failed for \(sender, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    private static var activating: NSWorkspace.OpenConfiguration {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
-        Task {
-            if let link {
-                do {
-                    // Named, so a link in a row can never reach another app than its sender.
-                    _ = try await NSWorkspace.shared.open([link], withApplicationAt: app, configuration: configuration)
-                    logger.info("opened \(bundleIdentifier, privacy: .public) at the notification")
-                    return
-                } catch {
-                    logger.error("link failed for \(bundleIdentifier, privacy: .public): \(error.localizedDescription, privacy: .private)")
-                }
-            }
-            do {
-                _ = try await NSWorkspace.shared.openApplication(at: app, configuration: configuration)
-                logger.info("opened \(bundleIdentifier, privacy: .public)")
-            } catch {
-                logger.error("open failed for \(bundleIdentifier, privacy: .public): \(error.localizedDescription, privacy: .public)")
-            }
-        }
+        return configuration
     }
 }

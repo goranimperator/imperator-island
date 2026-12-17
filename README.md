@@ -19,7 +19,7 @@ Download the zip from Releases, unpack it and move `Imperator Island.app` to `/A
 
 ## Use
 
-The banner appears by itself. Click it to open the sender, double click it for the list. In the menu bar, double click the icon or scroll down over the bar to open the list; scroll up to close it. The menu has Open at Login, Settings, About and Quit.
+The banner appears by itself. Click it to open the sender, double click it for the list. Scroll down over the menu bar to open the list; scroll up to close it. Click the icon for the menu. The menu has Open at Login, Settings, About and Quit.
 
 ## What it does
 
@@ -27,7 +27,7 @@ The banner appears by itself. Click it to open the sender, double click it for t
 2. The app watches the files of that store, and reads whatever is new when macOS writes to them. A slower check every ten seconds catches a write it missed.
 3. The banner fades in at 300 points wide and 10 points above its resting place, then grows to its full width of 356 points and drops into place. It shows the sending app's icon, a bold headline with its age, and up to two lines of text, with an ellipsis where the text runs out.
 4. It collapses on its own after 1 to 5 seconds, set in Settings. The entry and the exit each take 0.30 s, and the exit is the entry in reverse. The hold starts once the banner has finished expanding.
-5. A click on the banner opens the notification in the app that sent it, or the app itself when the notification has no link.
+5. A click on the banner opens the exact chat or message in the app that sent it. Without Accessibility, notifications that carry no link open only the app.
 
 Notifications that arrive while one is showing queue up and each gets the full display time. Resting the pointer on the banner pauses the countdown, capped at ten seconds, so there is time to click it. While the screen is locked or asleep nothing is shown: the notifications wait, and follow when you are back.
 
@@ -46,13 +46,9 @@ A list stays open until you click outside, press Escape or scroll up in the menu
 
 | Gesture | Result |
 |---|---|
-| Click | The menu, half a second later |
-| Double click | The notification list |
-| Right click | The menu, at once |
+| Click, with either button | The menu, at once |
 | Scroll down, over the icon or anywhere in the menu bar | The notification list |
 | Scroll up | Closes the open list. A single banner is left alone |
-
-The half second before the menu is deliberate: the app has to know the first click is not the start of a double click. The window is the app's own 0.5 s, not the system's double click setting, which can be nearly two seconds. Clicks are read by hand from a transparent view over the status button, because `clickCount` reports 1 for both clicks on macOS 27.
 
 There is no per app switch. System Settings decides which apps may send notifications, and the store only holds what it delivered, so a second list inside this app could only drift from that decision.
 
@@ -84,7 +80,7 @@ One page, no tabs.
 - Background: Glass (default), Frost or Dark frost, the same three choices as the folder panel in Imperator Dock Folders. Glass is clear Liquid Glass, tinted darker as the Liquid Glass slider in System Settings, Appearance moves toward Tinted. Frost is frosted glass, and Dark frost is frosted glass over a dark fill. It applies to the banner, the rows and Clear all at once.
 - Open at Login.
 - Updates: a daily check of the latest GitHub release, Check Now, and a Download link. The one request sends only the app name and version.
-- Access: Full Disk Access state, a button that opens Privacy & Security, and Check again.
+- Access: the state of Full Disk Access and Accessibility, with a button to each, and Check again.
 - Native banners: a button to the Notifications pane.
 - Test notification.
 
@@ -94,9 +90,13 @@ There is no public API for reading another app's notifications. `UNUserNotificat
 
 - **Full Disk Access is required.** Without it the store cannot even be listed. Settings says so, and offers a button to Privacy & Security and a re-check. The grant belongs to the bundle identifier and the signing certificate. The bundle id is `com.goranimperator.ImperatorIsland`, so a copy built before the rename needs the grant once more, and Open at Login has to be switched on again. The old login item stays listed under System Settings, General, Login Items until you remove it.
 - **The store is written a few seconds after the banner is drawn.** The island can therefore appear a few seconds after the notification was delivered, and a notification the sender withdraws inside that window never reaches it.
-- **Turning notifications off does not work.** With Allow notifications off, macOS never delivers the notification, so there is nothing to read. To keep the island as the only place a notification appears, turn off Desktop for each app in Notifications and leave Allow notifications and Notification Center on.
+- **Turning notifications off does not work.** With Allow notifications off, macOS never delivers the notification, so there is nothing to read. To keep the island as the only place a notification appears, turn on Do Not Disturb, or turn off Desktop for each app in Notifications. Leave Allow notifications and Notification Center on.
 
-macOS hands a click on its own banner to the sending app, which no other app can do. Some notifications also carry a link, and the island opens it in the app that sent them: the message in Messages, the mail in Mail, the chat or the session in Claude, and any app that sets a click link of its own. Other notifications carry only text, and then the click raises the app: a running app is activated, a closed one is launched.
+macOS hands a click on its own banner to the sending app, together with data that only that app can read. Only Notification Center may ask for that. The island therefore tries three ways, in this order:
+
+1. **A link in the notification.** Messages, Mail, chats and sessions in Claude, and any app that sets a click link of its own.
+2. **The same notification in Notification Center.** The island opens the panel past the edge of the screen, presses the notification there and closes the panel again. macOS then does what it does for its own banners, so this works for every app, open or closed. It needs Accessibility. The clock in the menu bar lights up for a moment.
+3. **The app itself.** When the notification is no longer in Notification Center, or Accessibility is off.
 
 ## Build
 
@@ -141,6 +141,8 @@ Probe flags drive the island without a mouse: `--samples` loads twenty made-up n
 - One read asks the store three questions on one snapshot: rows above the cursor, rows delivered after the last shown one, and which held rows are gone. If one of the last two fails, the read still delivers its page and the log names the failed query.
 - A notification without any text is not shown.
 - A Focus mode silences the banner, not the record. macOS still writes the row and marks it not presented, and the island shows it anyway. The same flag is set on banners that were drawn, which is why it is not used as a filter.
+- The exact click depends on how Notification Center is built, which is undocumented. If a macOS update changes it, a click opens the app instead, and the log (category `open`) says why.
+- While Notification Center is already open, or another banner of macOS is on screen, the island opens nothing: it presses the notification if it is there, and otherwise opens the app.
 - The store format is undocumented. The parser accepts the known shapes and drops a record it cannot read rather than stalling the stream.
 
 ## Release

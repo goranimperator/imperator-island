@@ -13,7 +13,7 @@ final class StatusItemController {
     private var globalMonitor: Any?
     private var localMonitor: Any?
     /// Menu bar wide scroll: a trackpad swipe or a few wheel notches over the bar opens
-    /// the list. It is the only way in besides a double click on the icon.
+    /// the list. It is the only way in with the mouse.
     private var menuBarScrollMonitor: Any?
     private var menuBarScrollLocalMonitor: Any?
     private var scroll = ScrollGesture()
@@ -46,23 +46,16 @@ final class StatusItemController {
         guard let button = statusItem.button else { return }
         button.image = MenuBarIcon.make(size: 18)
         button.imagePosition = .imageOnly
-        button.toolTip = "Imperator Island. Double click for notifications."
-        // The button's own action cannot tell a double click from two single ones: on
-        // macOS 27 both clicks arrive with `clickCount` 1. A transparent view over the
-        // button reads the mouse downs itself and compares their timestamps instead.
+        button.toolTip = "Imperator Island. Scroll down over the menu bar for notifications."
+        // A click opens the menu on the way down, with either button.
         let overlay = StatusItemClickOverlay(frame: button.bounds)
         overlay.autoresizingMask = [.width, .height]
-        overlay.onTogglePanel = { [weak self] in self?.toggle() }
-        overlay.onClosePanel = { [weak self] in self?.close() }
-        overlay.onDoubleClick = { [weak self] in
-            guard let self else { return }
-            // The list always opens: with nothing to show it is the empty list, which
-            // answers the gesture better than a menu that ignores it.
-            self.app.showNotificationList()
-            self.logger.info("status double click, list opened")
+        overlay.onMouseDown = { [weak self] in
+            self?.toggle()
+            self?.logger.info("status click, menu open \(self?.panel.isVisible ?? false, privacy: .public)")
         }
         // The overlay takes every click, so the button's own action is only what VoiceOver and
-        // the keyboard press. They have no double click: the list is an action of its own.
+        // the keyboard press. They have no scroll: the list is an action of its own.
         button.target = self
         button.action = #selector(pressed)
         button.setAccessibilityLabel(AppIdentity.name)
@@ -72,9 +65,6 @@ final class StatusItemController {
                 return true
             }
         ])
-        overlay.onSawMouseDown = { [weak self] count in
-            self?.logger.info("status mouse down \(count, privacy: .public)")
-        }
         button.addSubview(overlay)
         clickOverlay = overlay
         installMenuBarScroll()
@@ -153,9 +143,7 @@ final class StatusItemController {
         }
     }
 
-    /// One click opens the menu. Two open the notification list, and so does a scroll down
-    /// over the menu bar. The first click of a pair has already opened the menu, so the
-    /// second closes it first.
+    /// A click opens the menu and the next one closes it.
     func toggle() {
         if panel.isVisible {
             close()
@@ -304,70 +292,12 @@ final class StatusItemController {
     }
 }
 
-/// Single click and double click on the status item, read by hand.
-///
-/// `statusItem.menu` would hand the click to AppKit and swallow the second one of a
-/// double click, and the button's own action reports `clickCount` 1 for both clicks of
-/// a double click on macOS 27. So this view covers the button and compares the
-/// timestamps of two mouse downs against the app's own half second.
+/// Covers the status item and takes its clicks.
 private final class StatusItemClickOverlay: NSView {
-    var onTogglePanel: (() -> Void)?
-    var onClosePanel: (() -> Void)?
-    var onDoubleClick: (() -> Void)?
-    var onSawMouseDown: ((TimeInterval) -> Void)?
+    var onMouseDown: (() -> Void)?
 
-    private var clickTimer: Timer?
-    private var lastClickTime: TimeInterval?
-
-    /// The app's own window. `NSEvent.doubleClickInterval` is a user setting that can
-    /// be nearly two seconds, and a single click has to wait it out before the panel
-    /// opens.
-    private static let doubleClickWindow: TimeInterval = 0.5
-
-    override func mouseDown(with event: NSEvent) {
-        onSawMouseDown?(event.timestamp)
-        // A double click is two mouse downs close together. Never `event.clickCount`:
-        // a status item reports 1 for both clicks on macOS 27.
-        if let last = lastClickTime, event.timestamp - last <= Self.doubleClickWindow {
-            lastClickTime = nil
-            stopTimer()
-            onClosePanel?()
-            onDoubleClick?()
-            return
-        }
-        lastClickTime = event.timestamp
-        // Cancel before scheduling: assigning over the property drops the old timer
-        // without stopping it, so two slow clicks would fire two timers.
-        restartTimer()
-    }
-
-    override func rightMouseDown(with event: NSEvent) {
-        lastClickTime = nil
-        stopTimer()
-        onTogglePanel?()
-    }
-
-    private func restartTimer() {
-        stopTimer()
-        clickTimer = Timer.scheduledTimer(
-            timeInterval: Self.doubleClickWindow,
-            target: self,
-            selector: #selector(clickTimerFired),
-            userInfo: nil,
-            repeats: false
-        )
-    }
-
-    private func stopTimer() {
-        clickTimer?.invalidate()
-        clickTimer = nil
-    }
-
-    @objc private func clickTimerFired() {
-        clickTimer = nil
-        lastClickTime = nil
-        onTogglePanel?()
-    }
+    override func mouseDown(with event: NSEvent) { onMouseDown?() }
+    override func rightMouseDown(with event: NSEvent) { onMouseDown?() }
 }
 
 /// The badge dot. It sits above the click overlay, so it must let every click through

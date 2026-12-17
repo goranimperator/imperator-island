@@ -15,8 +15,8 @@ node ~/.claude/skills/unlazy/scripts/gate-check.mjs --status GATES.md
 
 ## Layout
 
-- `Sources/IslandCore`: everything testable without a window server. `IslandQueue` holds the queue, history and held arrivals; `NotificationDatabase` reads the store through one snapshot per read; `StoreFileWatcher` reports writes to the store files; `NotificationLink` finds the link a click opens; `NotificationCenterReset` is the Clear all sequence; `ScrollGesture`, `MonitorScope`, `ReleaseVersion`, `SettingsMigration`.
-- `Sources/ImperatorIslandApp`: AppKit and SwiftUI shell. `IslandModel` mirrors `IslandQueue`; `IslandController` owns the panel; `StatusItemController` owns the icon and menu bar gestures; `ScreenPresence` holds banners while the screen is locked.
+- `Sources/IslandCore`: everything testable without a window server. `IslandQueue` holds the queue, history and held arrivals; `NotificationDatabase` reads the store through one snapshot per read; `StoreFileWatcher` reports writes to the store files; `NotificationLink` finds the link a click opens; `NotificationCenterRows` finds the row to press in Notification Center; `NotificationCenterReset` is the Clear all sequence; `ScrollGesture`, `MonitorScope`, `ReleaseVersion`, `SettingsMigration`.
+- `Sources/ImperatorIslandApp`: AppKit and SwiftUI shell. `IslandModel` mirrors `IslandQueue`; `IslandController` owns the panel; `StatusItemController` owns the icon and menu bar gestures; `ScreenPresence` holds banners while the screen is locked; `NotificationCenterPress` presses a notification in Notification Center out of sight.
 
 ## Liquid Glass
 

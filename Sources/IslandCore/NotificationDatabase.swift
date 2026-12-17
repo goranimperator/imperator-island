@@ -519,7 +519,8 @@ public struct NotificationDatabase: Sendable {
             subtitle: payload.subtitle ?? "",
             body: String((payload.body ?? "").prefix(4000)),
             deliveredAt: deliveredAt,
-            link: NotificationLink.find(inPlist: data, bundleIdentifier: identifier)
+            link: NotificationLink.find(inPlist: data, bundleIdentifier: identifier),
+            centerID: NotificationCenterRows.id(inPlist: data)
         )
         return (notification.isEmpty ? nil : notification, recordID, presented)
     }

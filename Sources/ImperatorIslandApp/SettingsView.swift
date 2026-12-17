@@ -14,6 +14,7 @@ struct SettingsView: View {
     @Bindable private var settings = AppSettings.shared
     @AppStorage(IslandBackground.storageKey) private var background = IslandBackground.default.rawValue
     @State private var contentHeight: CGFloat = 0
+    private let accessibility = AccessibilityAccess.shared
 
     /// One page, no tabs. Which apps reach the island is decided in System Settings,
     /// under Notifications, so a switch for each app here only repeated that setting
@@ -69,22 +70,22 @@ struct SettingsView: View {
             }
 
             section("Access") {
-                HStack(spacing: 8) {
-                    Image(systemName: app.state.isReady ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                        .foregroundStyle(app.state.isReady ? AppColors.brand : AppColors.error)
-                    Text(verbatim: app.state.sentence)
-                        .font(.system(size: 12, weight: .medium))
-                    Spacer(minLength: 0)
-                }
+                accessState(app.state.sentence, isOn: app.state.isReady)
                 note("macOS keeps every delivered notification in a store that only an app with Full Disk Access can read. In Privacy & Security, click Full Disk Access and add Imperator Island with the + button. If macOS asks, choose Bypass System Protections. macOS may quit the app: open it again.", size: 11)
                 HStack(spacing: 8) {
                     ActionButton(title: "Open Privacy & Security") { app.openFullDiskAccess() }
                     ActionButton(title: "Check again") { app.checkAccessAgain() }
                 }
+
+                accessState(accessibility.isAllowed ? "Accessibility is on" : "Accessibility is off", isOn: accessibility.isAllowed)
+                if !accessibility.isAllowed {
+                    note("With it on, a click opens the exact chat or message, in any app. Without it, most clicks only open the app.", size: 11)
+                    ActionButton(title: "Open Accessibility") { accessibility.request() }
+                }
             }
 
             section("Native banners") {
-                note("To keep the island as the only place a notification appears, open Notifications in System Settings, pick each app, and switch off Desktop. Leave Allow notifications and Notification Center on: with them off macOS never delivers the notification, so nothing is left for the island to read.", size: 11)
+                note("To avoid seeing each notification twice, turn on Do Not Disturb. The macOS banners at the top right stop, and the island keeps showing notifications. To stop the banners of one app only, open Notifications in System Settings, pick the app and switch off Desktop. Leave Allow notifications and Notification Center on: with them off macOS never delivers the notification, so nothing is left for the island to read.", size: 11)
                 HStack {
                     ActionButton(title: "Open Notifications settings") { app.openNotificationSettings() }
                     Spacer(minLength: 0)
@@ -98,6 +99,16 @@ struct SettingsView: View {
         }
         .padding(20)
         .frame(width: Self.width, alignment: .leading)
+    }
+
+    private func accessState(_ sentence: String, isOn: Bool) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: isOn ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                .foregroundStyle(isOn ? AppColors.brand : AppColors.error)
+            Text(verbatim: sentence)
+                .font(.system(size: 12, weight: .medium))
+            Spacer(minLength: 0)
+        }
     }
 
     /// A line of quiet explanation under a setting.

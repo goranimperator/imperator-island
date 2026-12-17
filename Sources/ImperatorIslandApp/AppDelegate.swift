@@ -60,7 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.onOpen = { [weak self] item in
             guard let self else { return }
             let bundleIdentifier = item.notification.bundleIdentifier
-            NotificationOpener.open(bundleIdentifier: bundleIdentifier, link: item.notification.link)
+            NotificationOpener.open(item.notification, appName: item.appName)
             // Same rule as the activation listener, and doing it here means the row is
             // gone the moment it is clicked, not a moment later when the app is up.
             self.model?.removeAll(bundleIdentifier: bundleIdentifier)
@@ -80,6 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.logger.notice("screen \(visible ? "in sight" : "out of sight", privacy: .public), \(self?.model?.pendingCount ?? 0) waiting")
             self?.model?.setPaused(!visible)
         }
+        AccessibilityAccess.shared.start()
         observeAppActivations()
         startWatcher()
         UpdateChecker.shared.start()
@@ -174,6 +175,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if arguments.contains("--probe-morph") {
             runMorphProbe()
+        }
+        if let flag = arguments.firstIndex(of: "--probe-press"), arguments.count > flag + 3 {
+            // Presses one real notification: sender, the sender's name, and the id of the row.
+            // It takes the same way as a click, so the test app's notifications can be used.
+            NotificationOpener.open(
+                IslandNotification(
+                    id: syntheticID(), bundleIdentifier: arguments[flag + 1], title: "Probe", subtitle: "", body: "",
+                    deliveredAt: .now, centerID: UUID(uuidString: arguments[flag + 3])
+                ),
+                appName: arguments[flag + 2]
+            )
+            exitAfter(seconds: 4)
         }
         if arguments.contains("--probe-store") {
             let rows: String
@@ -321,9 +334,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func checkAccessAgain() {
         watcher.checkNow()
+        AccessibilityAccess.shared.check()
     }
 
-    /// The menu bar's double click and scroll. The list always opens: with
+    /// The menu bar's scroll. The list always opens: with
     /// nothing to show it is the empty list, which says so.
     func showNotificationList() {
         model?.showList()
@@ -397,6 +411,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func openSettings() {
         statusItemController?.close()
+        AccessibilityAccess.shared.check()
         if let window = settingsWindow {
             window.makeKeyAndOrderFront(nil)
             AppActivation.bringForward()
@@ -409,7 +424,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let window = NSWindow(contentViewController: hosting)
         window.styleMask = [.titled, .closable, .miniaturizable]
         window.title = AppIdentity.name
-        window.center()
+        // Hung from the top, not centred: the form gets its height after this, and a centred
+        // window then grows past the bottom of the screen.
+        if let visible = NSScreen.main?.visibleFrame {
+            window.setFrameTopLeftPoint(NSPoint(x: visible.midX - SettingsView.width / 2, y: visible.maxY - 40))
+        }
         window.isReleasedWhenClosed = false
         window.makeKeyAndOrderFront(nil)
         AppActivation.bringForward()
