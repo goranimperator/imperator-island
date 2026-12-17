@@ -9,9 +9,13 @@ BUILD_NUMBER = $(shell git rev-list --count HEAD 2>/dev/null || echo 1)
 # `release` commits before it tags, but every variable expands first, so the tagged
 # build needs the count plus that commit.
 RELEASE_BUILD_NUMBER = $(shell n=$$(git rev-list --count HEAD 2>/dev/null) && echo $$((n + 1)) || echo 1)
-# Empty builds for this Mac only. `dist` builds for both architectures.
-ARCHS       ?=
-UNIVERSAL    = --arch arm64 --arch x86_64
+
+# AppKit draws the generation of a control that the `sdk` field in the binary names.
+# SwiftPM fills that field with the minimum from Package.swift, not with the SDK it
+# compiled against, so the real SDK is stamped here and the minimum is left alone.
+MIN_MACOS   := $(shell /usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" Resources/Info.plist)
+SDK_VERSION ?= $(shell xcrun --sdk macosx --show-sdk-version)
+SDK_STAMP    = -Xlinker -platform_version -Xlinker macos -Xlinker $(MIN_MACOS) -Xlinker $(SDK_VERSION)
 
 # A fixed identity, not ad-hoc. TCC keys a Full Disk Access grant to the bundle path
 # plus the signing requirement, and an ad-hoc signature has the cdhash in its
@@ -20,11 +24,15 @@ UNIVERSAL    = --arch arm64 --arch x86_64
 # Override on the command line when the identity has another name:
 #   make bundle SIGN_IDENTITY="Apple Development: ..."
 SIGN_IDENTITY ?= Imperator Dev
+# The hardened runtime keeps other programs from loading their code into this one, which
+# would then read everything that Full Disk Access opens.
+CODESIGN      = codesign --force --options runtime --sign "$(SIGN_IDENTITY)"
 
 NOTES ?= Imperator Island shows incoming notifications as a pill that grows out of the \
 menu bar, with the whole list one gesture away.
 GATEKEEPER = Signed with a self-signed certificate and not notarized, so \
-Gatekeeper blocks the first launch: right-click the app and choose Open, or run \
+Gatekeeper blocks the first launch: open the app once, choose Done, then choose Open \
+Anyway in System Settings, Privacy & Security, or run \
 \`xattr -dr com.apple.quarantine \"/Applications/$(APP_NAME).app\"\`. \
 Grant Full Disk Access to the app once, then relaunch it.
 
@@ -45,13 +53,13 @@ identity-check:
 	}
 
 bundle: identity-check
-	swift build -c release $(ARCHS)
+	swift build -c release $(SDK_STAMP)
 	rm -rf $(APP)
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
-	cp "$$(swift build -c release $(ARCHS) --show-bin-path)/$(BINARY_NAME)" $(APP)/Contents/MacOS/$(BINARY_NAME)
+	cp "$$(swift build -c release --show-bin-path)/$(BINARY_NAME)" $(APP)/Contents/MacOS/$(BINARY_NAME)
 	cp Resources/Info.plist $(APP)/Contents/Info.plist
 	cp Resources/AppIcon.icns $(APP)/Contents/Resources/AppIcon.icns
-	codesign --force --sign "$(SIGN_IDENTITY)" $(APP)
+	$(CODESIGN) $(APP)
 	codesign --verify --strict $(APP)
 	@echo $(APP)
 
@@ -74,7 +82,7 @@ install: bundle
 	cp -R "$(APP)" "$(INSTALLED_APP)"
 	codesign --verify --strict "$(INSTALLED_APP)"
 	@echo "$(INSTALLED_APP)"
-	@echo "Grant Full Disk Access to it once, in System Settings, Privacy and Security."
+	@echo "Grant Full Disk Access to it once, in System Settings, Privacy & Security, Full Disk Access."
 
 uninstall:
 	-pkill -x $(BINARY_NAME) 2>/dev/null
@@ -87,17 +95,17 @@ clean:
 check-version:
 	@test -n "$(VERSION)" || { echo "Usage: make $(MAKECMDGOALS) VERSION=1.0.0"; exit 1; }
 
-# Build a distributable zip, universal. Touches nothing in git, nothing on the remote.
+# Build a distributable zip for Apple silicon. Touches nothing in git, nothing on the remote.
 # The version goes into the built bundle only, not into the source plist, so a test zip
 # reports the version it will ship as without dirtying the working tree. Editing the
 # plist breaks the signature, so the bundle is signed again.
 dist: check-version
-	$(MAKE) bundle ARCHS="$(UNIVERSAL)"
+	$(MAKE) bundle
 	@mkdir -p $(DIST)
 	rm -f "$(ZIP)"
 	/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(VERSION)" "$(APP)/Contents/Info.plist"
 	/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $(BUILD_NUMBER)" "$(APP)/Contents/Info.plist"
-	codesign --force --sign "$(SIGN_IDENTITY)" "$(APP)"
+	$(CODESIGN) "$(APP)"
 	rm -rf "$(DIST)/stage"
 	mkdir -p "$(DIST)/stage"
 	cp -R "$(APP)" "$(DIST)/stage/$(APP_NAME).app"

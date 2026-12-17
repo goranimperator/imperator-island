@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import UniformTypeIdentifiers
 
 /// Resolves the icon and the display name for a bundle identifier, cached because
 /// the island asks on every frame it is measured.

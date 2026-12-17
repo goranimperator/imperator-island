@@ -1,5 +1,4 @@
 import AppKit
-import Darwin
 import Foundation
 import IslandCore
 import os
@@ -12,12 +11,10 @@ import os
 /// after its banner, and one the sender withdraws within that window never reaches the
 /// island at all.
 ///
-/// The store is watched on two levels and read on a third, because each of them has a
-/// blind spot. A file system source catches a write within milliseconds but goes deaf
-/// when the daemon replaces the file. A source on the folder catches that replacement
-/// but says nothing about a write. The two second poll compares the size and the
-/// modification time of the store files and reads only when they changed, so it can
-/// settle both cases without copying the store when nothing was written.
+/// `StoreFileWatcher` reports a write within milliseconds. The tick behind it compares
+/// the size and the modification time of the store files, and reads only when they changed,
+/// so it can catch a write that was missed without copying the store when nothing was
+/// written.
 nonisolated final class NotificationWatcher: @unchecked Sendable {
     enum State: Equatable, Sendable {
         case starting
@@ -30,6 +27,15 @@ nonisolated final class NotificationWatcher: @unchecked Sendable {
             switch self {
             case .reading: return true
             case .starting, .permissionDenied, .missing, .failed: return false
+            }
+        }
+
+        /// What an empty list has to say instead of "No notifications".
+        var problem: String? {
+            switch self {
+            case .reading, .starting: return nil
+            case .permissionDenied, .missing: return sentence
+            case .failed: return "Notifications cannot be read"
             }
         }
 
@@ -58,14 +64,17 @@ nonisolated final class NotificationWatcher: @unchecked Sendable {
     /// Everything that touches the store or a file descriptor runs here, in order.
     /// A read can never overlap another read, and the cursor has one owner.
     private let queue = DispatchQueue(label: AppIdentity.bundleIdentifier + ".store", qos: .utility)
-    /// The fallback tick. The file sources normally arrive first; this is the one
-    /// that notices a store rewritten behind a descriptor that stayed open.
-    private let pollInterval: Duration = .seconds(2)
-    /// A write reaches the store in several steps and can fire several events. One
-    /// read after the burst is enough, and it is what keeps a busy sender from
-    /// starting a read per event.
-    private let debounceInterval: DispatchTimeInterval = .milliseconds(120)
-    private let watchdogInterval: Duration = .seconds(30)
+    /// The fallback tick, in seconds. While every write is reported it has nothing to find,
+    /// so it runs seldom. Without access, or without a store, it is the only thing that
+    /// notices when that changes.
+    private let quietInterval = 10
+    private let searchInterval = 2
+    /// A write reaches the store in several steps and can fire several events. One read
+    /// this long after the first of them is enough.
+    private let settleTime: DispatchTimeInterval = .milliseconds(120)
+    /// A sender that keeps writing gets this much between two reads: each read copies the
+    /// store.
+    private let readSpacing: DispatchTimeInterval = .milliseconds(500)
     /// A reader that has not read successfully in this long is treated as dead, not
     /// as a quiet store. Re-arming costs nothing when nothing was wrong.
     private let staleLimit: TimeInterval = 60
@@ -73,11 +82,11 @@ nonisolated final class NotificationWatcher: @unchecked Sendable {
     /// half minute for as long as the denial lasts.
     private let rearmCooldown: TimeInterval = 300
 
-    private var fileSource: DispatchSourceFileSystemObject?
-    private var directorySource: DispatchSourceFileSystemObject?
-    private var debounce: DispatchWorkItem?
-    private var pollTask: Task<Void, Never>?
-    private var watchdogTask: Task<Void, Never>?
+    private var files: StoreFileWatcher?
+    private var pendingRead: DispatchWorkItem?
+    private var lastReadAt = DispatchTime(uptimeNanoseconds: 0)
+    private var ticker: DispatchSourceTimer?
+    private var started = false
     private var sleepTokens: [NSObjectProtocol] = []
 
     private var database: NotificationDatabase?
@@ -85,11 +94,13 @@ nonisolated final class NotificationWatcher: @unchecked Sendable {
     /// Set only by `resyncCursor`, consumed by the next open of the store.
     private var ignoreStoredCursor = false
     private var readCount = 0
-    /// The delivery time of the newest notification handed out in this run. A record id
-    /// can be reused after the table empties, so this, and not the id, is what says a
-    /// row is new.
+    /// The delivery time of the newest notification handed out, kept between runs with the
+    /// cursor. A record id can be reused after the table empties, so this, and not the id,
+    /// is what says a row is new.
     private var lastPresentedAt = Date.now
-    private var lastSignature: String?
+    /// The saved time has been read. A reopen in the same run goes on from its own.
+    private var resumed = false
+    private var lastSignature: StoreSignature?
     private var lastState: State?
     private var loggedShapeGap = false
     /// The parser health goes to the log once per launch, not on every reopen.
@@ -106,43 +117,39 @@ nonisolated final class NotificationWatcher: @unchecked Sendable {
     func start(onNotification: @escaping NotificationHandler, onState: @escaping StateHandler) {
         self.onNotification = onNotification
         self.onState = onState
-        guard pollTask == nil else { return }
-        lastSuccessAt = .now
+        guard !started else { return }
+        started = true
         queue.async { [weak self] in
             guard let self else { return }
-            self.installSources()
+            self.lastSuccessAt = .now
+            NotificationDatabase.removeOldCopies()
+            self.files = NotificationDatabase.candidateURLs.first.map { url in
+                StoreFileWatcher(databaseURL: url, queue: self.queue) { [weak self] change in
+                    if change == .folderReplaced { self?.reset() }
+                    self?.scheduleRead()
+                }
+            }
+            self.files?.start()
+            let ticker = DispatchSource.makeTimerSource(queue: self.queue)
+            ticker.setEventHandler { [weak self] in self?.tick() }
+            self.ticker = ticker
             self.read(force: true)
+            self.scheduleTick()
+            ticker.activate()
         }
         observeSleepAndWake()
-
-        let poll = pollInterval
-        let watchdog = watchdogInterval
-        pollTask = Task.detached(priority: .utility) { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: poll)
-                guard !Task.isCancelled, let self else { return }
-                self.queue.async { self.pollTick() }
-            }
-        }
-        watchdogTask = Task.detached(priority: .utility) { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: watchdog)
-                guard !Task.isCancelled, let self else { return }
-                self.queue.async { self.watchdogTick() }
-            }
-        }
     }
 
     func stop() {
-        pollTask?.cancel()
-        pollTask = nil
-        watchdogTask?.cancel()
-        watchdogTask = nil
+        started = false
         queue.async { [weak self] in
             guard let self else { return }
-            self.debounce?.cancel()
-            self.debounce = nil
-            self.closeSources()
+            self.ticker?.cancel()
+            self.ticker = nil
+            self.pendingRead?.cancel()
+            self.pendingRead = nil
+            self.files?.stop()
+            self.files = nil
         }
         for token in sleepTokens {
             NSWorkspace.shared.notificationCenter.removeObserver(token)
@@ -166,112 +173,83 @@ nonisolated final class NotificationWatcher: @unchecked Sendable {
     func checkNow() {
         queue.async { [weak self] in
             guard let self else { return }
-            self.reset()
-            self.installSources()
-            self.read(force: true)
+            self.rebuild()
         }
     }
 
-    // MARK: - Sources
-
-    /// One descriptor per level. Both are reopened whenever the store is replaced,
-    /// because a descriptor keeps pointing at the file it was opened on.
-    private func installSources() {
-        closeSources()
-        guard let url = NotificationDatabase.candidateURLs.first else { return }
-        fileSource = Self.source(for: url, events: [.write, .extend, .delete, .rename, .revoke], queue: queue) { [weak self] in
-            self?.scheduleRead()
-        }
-        directorySource = Self.source(
-            for: url.deletingLastPathComponent(),
-            events: [.delete, .rename, .revoke],
-            queue: queue
-        ) { [weak self] in
-            guard let self else { return }
-            // The folder changed shape, so the file under the old descriptor is gone.
-            // Both levels are rebuilt before the read, never after it.
-            self.reset()
-            self.installSources()
-            self.scheduleRead()
-        }
+    /// Starts over from the files on disk.
+    private func rebuild() {
+        reset()
+        files?.stop()
+        files?.start()
+        read(force: true)
     }
 
-    private func closeSources() {
-        fileSource?.cancel()
-        directorySource?.cancel()
-        fileSource = nil
-        directorySource = nil
-    }
+    // MARK: - When to read
 
-    private static func source(
-        for url: URL,
-        events: DispatchSource.FileSystemEvent,
-        queue: DispatchQueue,
-        handler: @escaping @Sendable () -> Void
-    ) -> DispatchSourceFileSystemObject? {
-        let descriptor = open(url.path, O_EVTONLY)
-        guard descriptor >= 0 else { return nil }
-        let source = DispatchSource.makeFileSystemObjectSource(
-            fileDescriptor: descriptor,
-            eventMask: events,
-            queue: queue
-        )
-        source.setEventHandler(handler: handler)
-        source.setCancelHandler { close(descriptor) }
-        source.resume()
-        return source
-    }
-
+    /// The first write after a quiet moment is read once it has settled. Writes that follow
+    /// it are part of that read, or of one read `readSpacing` later. A read is never put off
+    /// because more writes arrive, or a busy store would show nothing until it went quiet.
     private func scheduleRead() {
-        debounce?.cancel()
+        guard pendingRead == nil else { return }
         let work = DispatchWorkItem { [weak self] in
+            self?.pendingRead = nil
             self?.read()
         }
-        debounce = work
-        queue.asyncAfter(deadline: .now() + debounceInterval, execute: work)
+        pendingRead = work
+        queue.asyncAfter(deadline: max(.now() + settleTime, lastReadAt + readSpacing), execute: work)
     }
 
-    // MARK: - Poll and watchdog
+    /// One shot, set again after every tick, so the pace follows what the last one found.
+    /// The leeway lets the system run it together with other work instead of waking the Mac.
+    private func scheduleTick() {
+        let interval = database != nil && files?.seesEveryWrite == true ? quietInterval : searchInterval
+        ticker?.schedule(deadline: .now() + .seconds(interval), leeway: .milliseconds(interval * 100))
+    }
 
-    /// The fallback tick is one `stat` per file, nothing more. Asking the store for its
-    /// newest row id would copy the database and its write ahead log every two
-    /// seconds, which is the most expensive thing this app can do and does not need to
-    /// happen when nothing was written. The signature is the same one the read itself
-    /// checks, so a change is queued here and then confirmed there.
-    private func pollTick() {
+    private func tick() {
+        lookForChanges()
+        checkHealth()
+        scheduleTick()
+    }
+
+    /// One `stat` per file, nothing more. Asking the store for its newest row id would copy
+    /// the database and its write ahead log, which is the most expensive thing this app can
+    /// do and does not need to happen when nothing was written. The signature is the same one
+    /// the read itself checks, so a change is queued here and then confirmed there.
+    private func lookForChanges() {
+        if files?.seesEveryWrite != true { files?.start() }
         guard let store = database else {
             read()
             return
         }
-        guard let signature = Self.signature(of: store.databaseURL) else {
+        guard let signature = StoreSignature(of: store.databaseURL) else {
             // The files are gone: the store was replaced or removed under us.
+            files?.start()
             reset()
-            installSources()
             scheduleRead()
             return
         }
         if signature != lastSignature {
             scheduleRead()
         } else {
-            // Readable and quiet. The poll just proved the store is there, which is a
-            // healthy check; without this the watchdog counted every calm minute as a
-            // dead reader and rearmed, filling the log with health noise.
+            // Readable and quiet. The tick just proved the store is there, which is a
+            // healthy check; without this every calm minute counted as a dead reader and
+            // the log filled with health noise.
             lastSuccessAt = .now
         }
     }
 
-    /// Thirty seconds without a successful read is not a quiet Mac. After a minute the
-    /// reader is rebuilt from the store on disk, and the log says so: a re-arm during
-    /// normal use means something is wrong, and it must never be silent.
-    private func watchdogTick() {
+    /// A minute without a successful read is not a quiet Mac. The reader is rebuilt from the
+    /// store on disk, and the log says so: a re-arm during normal use means something is
+    /// wrong, and it must never be silent.
+    private func checkHealth() {
         let silence = Date.now.timeIntervalSince(lastSuccessAt)
         guard silence > staleLimit else { return }
         guard Date.now.timeIntervalSince(lastRearmAt) > rearmCooldown else { return }
         lastRearmAt = .now
         logger.error("health: \(Int(silence), privacy: .public) s without a successful read, rearming")
-        reset()
-        installSources()
-        read(force: true)
+        rebuild()
         logger.notice("health: rearmed")
     }
 
@@ -283,6 +261,8 @@ nonisolated final class NotificationWatcher: @unchecked Sendable {
         lastSignature = nil
         lastState = nil
         retryAt = nil
+        // The tick is what finds the store again, so it must not be waiting out a quiet one.
+        scheduleTick()
     }
 
     private func read(force: Bool = false) {
@@ -307,15 +287,16 @@ nonisolated final class NotificationWatcher: @unchecked Sendable {
         }
 
         guard let store = database ?? opening else { return }
-        let signature = Self.signature(of: store.databaseURL)
+        let signature = StoreSignature(of: store.databaseURL)
         if opening == nil, !force, let signature, signature == lastSignature {
             // The store is readable and quiet, which is a healthy check and not a stall.
-            // Without this the watchdog counted every quiet minute as a dead reader and
-            // rearmed, so a calm Mac filled the log with health noise.
+            // Without this every quiet minute counted as a dead reader and the reader was
+            // rebuilt, so a calm Mac filled the log with health noise.
             lastSuccessAt = .now
             return
         }
         lastSignature = signature
+        lastReadAt = .now()
 
         do {
             let tracked = recordIDs()
@@ -325,8 +306,16 @@ nonisolated final class NotificationWatcher: @unchecked Sendable {
                     let newest = try snapshot.maxRecordID()
                     let stored = ignoreStoredCursor ? nil : Self.storedCursor()
                     ignoreStoredCursor = false
-                    cursor = CursorPolicy.resume(stored: stored, newest: newest)
+                    let start = ResumePoint.start(
+                        storedRecordID: stored,
+                        storedDelivery: resumed ? lastPresentedAt : Self.storedDelivery(),
+                        newest: newest
+                    )
+                    cursor = start.recordID
+                    lastPresentedAt = start.deliveredAt
+                    resumed = true
                     Self.saveCursor(cursor)
+                    Self.saveDelivery(lastPresentedAt)
                 }
                 let read = try snapshot.read(after: cursor, deliveredAfter: lastPresentedAt, tracked: tracked)
                 // Key names only, once per launch and once more if a read finds rows the
@@ -415,6 +404,7 @@ nonisolated final class NotificationWatcher: @unchecked Sendable {
             for notification in fresh {
                 lastPresentedAt = max(lastPresentedAt, notification.deliveredAt)
             }
+            Self.saveDelivery(lastPresentedAt)
             publish(.reading(readCount))
         } catch {
             // The reader starts over, but keeps the state it last published: the same
@@ -444,7 +434,7 @@ nonisolated final class NotificationWatcher: @unchecked Sendable {
 
     // MARK: - Sleep and wake
 
-    /// Sleep closes both descriptors: a Mac that sleeps for a day must not wake up
+    /// Sleep closes every descriptor: a Mac that sleeps for a day must not wake up
     /// holding file handles on a store the daemon replaced meanwhile. Wake rebuilds
     /// the reader and reads once, which is what makes a notification sent while the
     /// display was off show up on the way back.
@@ -453,15 +443,11 @@ nonisolated final class NotificationWatcher: @unchecked Sendable {
         let center = NSWorkspace.shared.notificationCenter
         let sleep = center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: nil) { [weak self] _ in
             guard let self else { return }
-            self.queue.async { self.closeSources() }
+            self.queue.async { self.files?.stop() }
         }
         let wake = center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: nil) { [weak self] _ in
             guard let self else { return }
-            self.queue.async {
-                self.reset()
-                self.installSources()
-                self.read(force: true)
-            }
+            self.queue.async { self.rebuild() }
         }
         sleepTokens = [sleep, wake]
     }
@@ -495,18 +481,15 @@ nonisolated final class NotificationWatcher: @unchecked Sendable {
         UserDefaults.standard.set(NSNumber(value: value), forKey: cursorKey)
     }
 
-    /// Size plus modification time of the store and its write ahead log. Cheap, and
-    /// it is what keeps the copy out of the loop when nothing new was written.
-    private static func signature(of url: URL) -> String? {
-        var parts: [String] = []
-        for suffix in ["", "-wal"] {
-            let path = url.path + suffix
-            guard let attributes = try? FileManager.default.attributesOfItem(atPath: path),
-                  let size = attributes[.size] as? NSNumber,
-                  let modified = attributes[.modificationDate] as? Date else { continue }
-            parts.append("\(suffix):\(size.intValue):\(modified.timeIntervalSince1970)")
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: "|")
+    private static let deliveryKey = "lastSeenDelivery"
+
+    private static func storedDelivery() -> Date? {
+        (UserDefaults.standard.object(forKey: deliveryKey) as? NSNumber)
+            .map { Date(timeIntervalSinceReferenceDate: $0.doubleValue) }
+    }
+
+    private static func saveDelivery(_ value: Date) {
+        UserDefaults.standard.set(value.timeIntervalSinceReferenceDate, forKey: deliveryKey)
     }
 
     private static func state(for error: Error, at url: URL) -> State {

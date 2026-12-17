@@ -8,7 +8,9 @@ import os
 @Observable
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    var state: NotificationWatcher.State = .starting
+    var state: NotificationWatcher.State = .starting {
+        didSet { model?.storeProblem = state.problem }
+    }
     /// Notifications waiting that nobody has seen, for the menu bar badge.
     var pendingCount = 0
 
@@ -19,7 +21,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var watcher = NotificationWatcher()
     private var statusItemController: StatusItemController?
     private var settingsWindow: NSWindow?
-    private var lastIngest: (key: String, date: Date)?
+    private var repeats = RepeatFilter()
+    private var presence: ScreenPresence?
     private var activationToken: NSObjectProtocol?
     private var lastSyntheticID: Int64 = 0
     /// Published to the reader, which checks these ids against the store after every
@@ -39,6 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        MainMenu.shared.install()
 
         let model = IslandModel()
         let island = IslandController(
@@ -56,10 +60,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.onOpen = { [weak self] item in
             guard let self else { return }
             let bundleIdentifier = item.notification.bundleIdentifier
-            NotificationOpener.open(bundleIdentifier: bundleIdentifier)
+            NotificationOpener.open(bundleIdentifier: bundleIdentifier, link: item.notification.link)
             // Same rule as the activation listener, and doing it here means the row is
             // gone the moment it is clicked, not a moment later when the app is up.
             self.model?.removeAll(bundleIdentifier: bundleIdentifier)
+        }
+        model.onRequestSettings = { [weak self] in
+            self?.closeNotificationList()
+            self?.openSettings()
         }
         model.onRequestClearAll = { [weak self] in
             self?.clearAll()
@@ -68,6 +76,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.island = island
 
         statusItemController = StatusItemController(app: self)
+        presence = ScreenPresence { [weak self] visible in
+            self?.logger.notice("screen \(visible ? "in sight" : "out of sight", privacy: .public), \(self?.model?.pendingCount ?? 0) waiting")
+            self?.model?.setPaused(!visible)
+        }
         observeAppActivations()
         startWatcher()
         UpdateChecker.shared.start()
@@ -122,7 +134,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 exit(0)
             }
         }
-        if arguments.contains("--probe-detail") {
+        if arguments.contains("--probe-rows") {
             model.present(
                 probeNotification(
                     title: "Bounce finished",
@@ -138,8 +150,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(1.2))
                 self.model?.expand()
-                try? await Task.sleep(for: .seconds(1.0))
-                self.model?.toggleDetail(for: self.model?.rows.first?.id)
                 try? await Task.sleep(for: .seconds(8))
                 exit(0)
             }
@@ -337,15 +347,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             logger.info("skip \(notification.id) \(notification.bundleIdentifier, privacy: .public): app is frontmost")
             return
         }
-        // Some apps repost the same text twice, once for the banner and once for the
-        // list. Two identical bodies in a row within a second are one notification.
-        let key = "\(notification.bundleIdentifier)|\(notification.title)|\(notification.body)"
-        let now = Date.now
-        if let lastIngest, lastIngest.key == key, now.timeIntervalSince(lastIngest.date) < 1.5 {
+        if repeats.isRepeat(notification) {
             logger.info("skip \(notification.id) \(notification.bundleIdentifier, privacy: .public): same text within 1.5 s")
             return
         }
-        lastIngest = (key, now)
 
         logger.notice("present \(notification.id) \(notification.bundleIdentifier, privacy: .public)")
         // The name and the icon both come from Launch Services. Asking for the icon here,
@@ -391,9 +396,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - Windows
 
     func openSettings() {
+        statusItemController?.close()
         if let window = settingsWindow {
             window.makeKeyAndOrderFront(nil)
-            NSApp.activate()
+            AppActivation.bringForward()
             return
         }
         let view = SettingsView(app: self)
@@ -406,7 +412,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.center()
         window.isReleasedWhenClosed = false
         window.makeKeyAndOrderFront(nil)
-        NSApp.activate()
+        AppActivation.bringForward()
         settingsWindow = window
     }
 

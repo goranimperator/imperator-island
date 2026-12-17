@@ -11,12 +11,12 @@ make bundle
 node ~/.claude/skills/unlazy/scripts/gate-check.mjs --status GATES.md
 ```
 
-`make bundle` signs `build/ImperatorIsland.app` with the "Imperator Dev" identity. Probe flags (`--probe-overlap`, `--probe-list`, `--probe-detail`, `--probe-morph`, `--probe-store`, `--probe-pill-height`, `--samples`) drive the island without a mouse. `--samples` loads twenty made-up notifications in memory, and `--gallery` opens a window with twenty banners, and `--settings` opens the Settings window. `--probe-clear` clears the real Notification Center: never run it in a session.
+`make bundle` signs `build/ImperatorIsland.app` with the "Imperator Dev" identity. Probe flags (`--probe-overlap`, `--probe-list`, `--probe-rows`, `--probe-morph`, `--probe-store`, `--probe-pill-height`, `--samples`) drive the island without a mouse. `--samples` loads twenty made-up notifications in memory, and `--gallery` opens a window with twenty banners, and `--settings` opens the Settings window. `--probe-clear` clears the real Notification Center: never run it in a session.
 
 ## Layout
 
-- `Sources/IslandCore`: everything testable without a window server. `IslandQueue` holds the queue, history and held arrivals; `NotificationDatabase` reads the store through one snapshot per read; `NotificationCenterReset` is the Clear all sequence; `ScrollGesture`, `MonitorScope`, `ReleaseVersion`, `SettingsMigration`.
-- `Sources/ImperatorIslandApp`: AppKit and SwiftUI shell. `IslandModel` mirrors `IslandQueue`; `IslandController` owns the panel; `StatusItemController` owns the icon and menu bar gestures.
+- `Sources/IslandCore`: everything testable without a window server. `IslandQueue` holds the queue, history and held arrivals; `NotificationDatabase` reads the store through one snapshot per read; `StoreFileWatcher` reports writes to the store files; `NotificationLink` finds the link a click opens; `NotificationCenterReset` is the Clear all sequence; `ScrollGesture`, `MonitorScope`, `ReleaseVersion`, `SettingsMigration`.
+- `Sources/ImperatorIslandApp`: AppKit and SwiftUI shell. `IslandModel` mirrors `IslandQueue`; `IslandController` owns the panel; `StatusItemController` owns the icon and menu bar gestures; `ScreenPresence` holds banners while the screen is locked.
 
 ## Liquid Glass
 

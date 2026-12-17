@@ -1,11 +1,19 @@
 // swift-tools-version:6.4
 import PackageDescription
 
+/// What Xcode 27 turns on for a new app: the two settings behind approachable concurrency,
+/// and imports that each file has to name itself.
+let modern: [SwiftSetting] = [
+    .swiftLanguageMode(.v6),
+    .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
+    .enableUpcomingFeature("InferIsolatedConformances"),
+    .enableUpcomingFeature("MemberImportVisibility")
+]
+
 let package = Package(
     name: "ImperatorIsland",
-    // The newest minor version, so the binary is stamped with the SDK it was
-    // compiled against and draws current controls. SwiftPM takes the stamp from
-    // here, not from the SDK it finds.
+    // The oldest macOS the app runs on. The SDK stamp is a separate number, and
+    // `make bundle` sets it: see SDK_STAMP in the Makefile.
     platforms: [.macOS("27.2")],
     products: [
         .executable(name: "ImperatorIsland", targets: ["ImperatorIslandApp"]),
@@ -15,7 +23,7 @@ let package = Package(
         .target(
             name: "IslandCore",
             path: "Sources/IslandCore",
-            swiftSettings: [.swiftLanguageMode(.v6)]
+            swiftSettings: modern
         ),
         // Main actor by default is what makes Swift 6 mode affordable for an
         // AppKit and SwiftUI app: the work is main actor work anyway.
@@ -23,13 +31,13 @@ let package = Package(
             name: "ImperatorIslandApp",
             dependencies: ["IslandCore"],
             path: "Sources/ImperatorIslandApp",
-            swiftSettings: [.defaultIsolation(MainActor.self), .swiftLanguageMode(.v6)]
+            swiftSettings: modern + [.defaultIsolation(MainActor.self)]
         ),
         .testTarget(
             name: "IslandCoreTests",
             dependencies: ["IslandCore"],
             path: "Tests/IslandCoreTests",
-            swiftSettings: [.swiftLanguageMode(.v6)]
+            swiftSettings: modern
         )
     ]
 )

@@ -243,7 +243,7 @@ final class IslandController {
     /// test while the island moves under a still pointer, and the clip check.
     private var assertionLink: CADisplayLink?
     private var presentationScreen: NSScreen?
-    private var scheduledItemID: Int64?
+    private var scheduledItemID: IslandModel.Item.ID?
     private var scheduledExpanded = false
     /// The last measured height of the list. A collapse to the pill still needs the
     /// panel to hold the list while its content shrinks.
@@ -290,7 +290,7 @@ final class IslandController {
     /// only depends on which item is showing and the width, so it is kept until one of
     /// those changes. The list needs no probe: its height is arithmetic on the rows.
     private struct MeasurementKey: Equatable {
-        let itemId: Int64
+        let itemID: IslandModel.Item.ID
         let width: CGFloat
     }
 
@@ -311,7 +311,7 @@ final class IslandController {
         // The open list is as tall as its rows say, with or without an item showing.
         if model.phase == .expanded { return ceil(model.listWindowHeight) }
         guard let item = model.item else { return IslandMetrics.collapsedHeight }
-        let key = MeasurementKey(itemId: item.id, width: targetWidth)
+        let key = MeasurementKey(itemID: item.id, width: targetWidth)
         if let cache = heightCache, cache.key == key { return cache.height }
         let height = measuredContentHeight(fallback: IslandMetrics.collapsedHeight)
         heightCache = (key, height)
@@ -402,20 +402,9 @@ final class IslandController {
         }
         panel.onScrollExpand = { [weak self] in
             guard let self else { return }
-            if self.model.phase == .collapsed {
-                self.model.expand()
-                return
-            }
-            guard self.model.phase == .expanded else { return }
-            // A scroll over a list that has somewhere to go scrolls the rows. Only a
-            // list that fits whole gives the gesture away, and then it opens the row
-            // under the pointer so the rest of the text can be read in the glass. A row
-            // that is already open can always be closed again, even when opening it made
-            // the list taller than it fits.
-            guard !self.listIsScrollable || self.model.detailRowID != nil else { return }
-            let row = self.rowUnderPointer()
-            self.logger.info("detail: swipe down, row \(row ?? -1, privacy: .public)")
-            self.model.toggleDetail(for: row)
+            // Only the banner opens on a scroll. In the open list a scroll moves the rows.
+            guard self.model.phase == .collapsed else { return }
+            self.model.expand()
         }
         hidePanel()
     }
@@ -446,6 +435,9 @@ final class IslandController {
             beginClose()
             return
         }
+        // The user asked for it to go. A row that leaves the queue during the fade, which is
+        // what a click on the sender's own window causes, must not bring it back.
+        if closing, model.isDismissing { return }
         // Opening the list while the pill is on its way out must cancel that exit.
         // Without this the pending close finished anyway and swapped in the next pill,
         // so an expand made a moment too late looked like it was ignored.
@@ -498,12 +490,14 @@ final class IslandController {
             // hides the first frames, when the glass is still narrow.
             let entryStart = restingScale(width: desiredWidth)
             content.setPresented(scale: entryStart, opacity: 0)
+            let lift = Self.reduceMotion ? 0 : IslandMotion.entryLift
             // The lift is a window move, not a layer move. The panel is exactly the size
             // of the content, so a layer lifted 10 pt had its top cut off by the window
             // edge and the movement could not be seen.
             let restY = panel.frame.origin.y
-            panel.setFrameOrigin(NSPoint(x: panel.frame.origin.x, y: restY + IslandMotion.entryLift))
+            panel.setFrameOrigin(NSPoint(x: panel.frame.origin.x, y: restY + lift))
             panel.orderFrontRegardless()
+            takeKeyboardForList()
             startPointerTracking()
             startAssertions()
             content.animateScale(
@@ -520,6 +514,7 @@ final class IslandController {
         // Room for both states before the content starts moving, then a snap to the
         // state it ended in. The content animates inside the roomier window, so the
         // window itself never follows a spring.
+        takeKeyboardForList()
         let union = unionSize(targetHeight: desiredHeight, expandedNow: expandedNow)
         place(width: union.width, height: union.height)
         panel.hasShadow = false
@@ -529,6 +524,14 @@ final class IslandController {
         // dragged in from one edge.
         model.contentWidth = desiredWidth
         scheduleSnap(width: desiredWidth, height: desiredHeight)
+    }
+
+    /// The open list takes the keyboard, so Escape closes it. The panel does not activate this
+    /// app, and the app in front gets the keyboard back when the list closes. A banner comes
+    /// up by itself and never takes it: the next key pressed belongs to what is being written.
+    private func takeKeyboardForList() {
+        guard model.phase == .expanded, !panel.isKeyWindow else { return }
+        panel.makeKey()
     }
 
     /// How tall the open list may be: as many rows as Settings says, whatever the screen.
@@ -552,16 +555,19 @@ final class IslandController {
         place(width: targetWidth, height: targetHeight)
     }
 
+    /// Read at each use, so a change in System Settings applies to the next banner.
+    private static var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
     /// The scale that draws the island `IslandMotion.entryStartWidth` points wide, used
     /// at both ends of a presentation. A pill narrower than that starts full size, so it
-    /// never begins or ends wider than it is.
+    /// never begins or ends wider than it is. With Reduce Motion it only fades.
     private func restingScale(width: CGFloat) -> CGFloat {
-        guard width > 1 else { return 1 }
+        guard width > 1, !Self.reduceMotion else { return 1 }
         return min(1, IslandMotion.entryStartWidth / width)
     }
 
     /// The window during a morph: wide enough for the wider state and tall enough for
-    /// the taller one, from the values in Sanningens siffror.
+    /// the taller one, from the values in `IslandLayout`.
     private func unionSize(targetHeight: CGFloat, expandedNow: Bool) -> CGSize {
         let collapsed = CGSize(width: measuredCollapsedWidth, height: IslandMetrics.collapsedHeight)
         let expandedHeight: CGFloat
@@ -714,6 +720,7 @@ final class IslandController {
     private func beginClose(dismissing: Bool = false) {
         guard panel.isVisible, !closing else { return }
         closing = true
+        if dismissing { model.beginDismiss() }
         scheduledItemID = nil
         scheduledExpanded = false
         cancelCollapse()
@@ -732,7 +739,8 @@ final class IslandController {
         // rests: a list that was cleared has already left the expanded phase, and its
         // window sits at the menu bar's edge, not a margin below it.
         let baseY = panelSlide?.toY ?? panel.frame.origin.y
-        slidePanel(toY: baseY + IslandMotion.entryLift, duration: IslandMotion.duration)
+        let lift = Self.reduceMotion ? 0 : IslandMotion.entryLift
+        slidePanel(toY: baseY + lift, duration: IslandMotion.duration)
         closeTask?.cancel()
         // The panel leaves exactly when the shrink ends, so the whole exit is 0.30 s.
         let settle = IslandMotion.duration
@@ -1001,15 +1009,4 @@ final class IslandController {
     private var lastLoggedScale: CGFloat = 1
     private var lastLoggedOriginY: CGFloat = 0
     private var panelSlide: PanelSlide?
-    /// True when the list has more rows than fit. A scroll gesture then belongs to the
-    /// list, not to the dismiss gesture.
-    private var listIsScrollable: Bool { model.phase == .expanded && model.listScrolls }
-
-    /// Which row the pointer is over in the open list, from where the rows are drawn right
-    /// now, so a scrolled list names the row under the pointer and not the one that would
-    /// be there at the top. Nil in the gaps, above the first row and under the last.
-    private func rowUnderPointer() -> Int64? {
-        guard model.phase == .expanded else { return nil }
-        return model.rowID(atListY: panel.frame.maxY - NSEvent.mouseLocation.y)
-    }
 }

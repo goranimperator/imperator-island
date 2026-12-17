@@ -215,8 +215,7 @@ struct QueueList: View {
     private var motion: Animation { IslandMotion.animation(reduceMotion: reduceMotion) }
 
     var body: some View {
-        // One read of the rows and of their layout per pass: each of them builds arrays
-        // and measures the open row.
+        // One read of the rows and of their layout per pass: each of them builds an array.
         let entries = model.rows
         let layout = model.listLayout
         // The button floats over the bottom of the list. The rows reach under it but are
@@ -225,19 +224,17 @@ struct QueueList: View {
             rows(entries: entries, layout: layout)
 
             if entries.isEmpty {
-                // One glass island, the size of a row, so an empty list is still an island.
-                Text("No notifications")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.8))
-                    .frame(maxWidth: .infinity)
-                    .frame(height: IslandLayout.queueRowHeight)
-                    .modifier(BannerGlass(radius: IslandLayout.rowCorner))
-                    .padding(.top, IslandMetrics.topMargin)
-            } else {
-                // Nothing to clear, nothing to press: an empty list carries no button.
+                EmptyListIsland(failure: model.clearFailure, problem: model.storeProblem) {
+                    model.onRequestSettings?()
+                }
+                .padding(.top, IslandMetrics.topMargin)
+            }
+            // Nothing to clear, nothing to press: an empty list carries no button, unless the
+            // last clear failed and can be tried again.
+            if !entries.isEmpty || model.clearFailure != nil {
                 VStack {
                     Spacer(minLength: 0)
-                    ClearAllButton(state: model.clearState) {
+                    ClearAllButton(state: model.clearState, listIsEmpty: entries.isEmpty) {
                         // No question first: the rows go at once.
                         model.requestClearAll()
                     }
@@ -255,56 +252,73 @@ struct QueueList: View {
         }
     }
 
-    private func rows(entries: [IslandModel.Item], layout: (heights: [CGFloat], height: CGFloat, scrolls: Bool)) -> some View {
+    private func rows(entries: [IslandModel.Item], layout: (height: CGFloat, scrolls: Bool)) -> some View {
         let buttonTop = layout.height + IslandMetrics.topMargin - IslandLayout.clearAllBand
-        return ScrollViewReader { proxy in
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: IslandLayout.rowSpacing) {
-                    ForEach(Array(entries.enumerated()), id: \.element.id) { index, row in
-                        let height = index < layout.heights.count ? layout.heights[index] : IslandLayout.queueRowHeight
-                        QueueRow(item: row, detail: model.detailRowID == row.id, height: height) {
-                            model.openRow(row)
-                        }
-                        .modifier(EdgeFadeRow(
-                            id: row.id,
-                            buttonTop: buttonTop,
-                            rowHeight: height,
-                            scrolls: layout.scrolls,
-                            onFrame: { id, frame in model.rowFrames[id] = frame }
-                        ))
-                        .modifier(UnfoldRow(folded: index > 0 && !unfolded))
-                        .transition(
-                            AnyTransition.asymmetric(
-                                insertion: AnyTransition.move(edge: .top).combined(with: .opacity),
-                                removal: AnyTransition.offset(y: -12).combined(with: .opacity)
-                            )
+        return ScrollView(.vertical, showsIndicators: false) {
+            VStack(spacing: IslandLayout.rowSpacing) {
+                ForEach(Array(entries.enumerated()), id: \.element.id) { index, row in
+                    QueueRow(item: row) {
+                        model.openRow(row)
+                    }
+                    .modifier(EdgeFadeRow(
+                        buttonTop: buttonTop,
+                        scrolls: layout.scrolls
+                    ))
+                    .modifier(UnfoldRow(folded: index > 0 && !unfolded))
+                    .transition(
+                        reduceMotion ? AnyTransition.opacity : AnyTransition.asymmetric(
+                            insertion: AnyTransition.move(edge: .top).combined(with: .opacity),
+                            removal: AnyTransition.offset(y: -12).combined(with: .opacity)
                         )
-                    }
+                    )
                 }
-                // No stagger: every row starts and ends inside the same 0.30 s, so the list
-                // never outlasts the morph.
-                .animation(motion, value: entries.count)
-                .padding(.top, IslandMetrics.topMargin)
-                .padding(.bottom, entries.isEmpty ? 0 : buttonBand)
-                .frame(maxWidth: .infinity, alignment: .top)
             }
-            .frame(height: layout.height + IslandMetrics.topMargin)
-            .coordinateSpace(name: EdgeFadeRow.space)
-            // The opened row is scrolled into view, so a swipe on a row near the fold shows
-            // its text instead of leaving it below the edge.
-            .onChange(of: model.detailRowID) { _, id in
-                guard let id else { return }
-                // The opened row may be below the fold, so the list scrolls to it. One run
-                // loop turn first, because the row grows to its new height after this change
-                // and scrolling to the old geometry would land short.
-                Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(60))
-                    withAnimation(motion) {
-                        proxy.scrollTo(id, anchor: .center)
-                    }
-                }
+            // No stagger: every row starts and ends inside the same 0.30 s, so the list
+            // never outlasts the morph.
+            .animation(motion, value: entries.count)
+            .padding(.top, IslandMetrics.topMargin)
+            .padding(.bottom, entries.isEmpty ? 0 : buttonBand)
+            .frame(maxWidth: .infinity, alignment: .top)
+        }
+        .frame(height: layout.height + IslandMetrics.topMargin)
+        .coordinateSpace(name: EdgeFadeRow.space)
+    }
+}
+
+/// An empty list is still an island: one piece of glass, the size of a row. It says why it
+/// is empty, since no notifications, no access and a clear that failed are three things.
+private struct EmptyListIsland: View {
+    let failure: String?
+    let problem: String?
+    let openSettings: () -> Void
+
+    var body: some View {
+        if let failure {
+            island("Clear failed", failure)
+        } else if let problem {
+            Button(action: openSettings) { island(problem, "Click to open Settings") }
+                .buttonStyle(.plain)
+        } else {
+            island("No notifications", nil)
+        }
+    }
+
+    private func island(_ headline: String, _ detail: String?) -> some View {
+        VStack(spacing: IslandLayout.rowLineSpacing) {
+            Text(verbatim: headline)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Color.white.opacity(detail == nil ? 0.8 : 1))
+                .lineLimit(1)
+            if let detail {
+                Text(verbatim: detail).bannerDetailStyle(lineLimit: 1)
             }
         }
+        .padding(.horizontal, IslandLayout.rowHorizontalPadding)
+        .frame(maxWidth: .infinity)
+        .frame(height: IslandLayout.queueRowHeight)
+        .modifier(BannerGlass(radius: IslandLayout.rowCorner))
+        .contentShape(RoundedRectangle(cornerRadius: IslandLayout.rowCorner, style: .continuous))
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -313,31 +327,27 @@ struct QueueList: View {
 /// moves: that is what makes the list read as the banner opening.
 private struct UnfoldRow: ViewModifier {
     let folded: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         content
             .opacity(folded ? 0 : 1)
-            .offset(y: folded ? -IslandLayout.queueRowHeight / 2 : 0)
+            .offset(y: folded && !reduceMotion ? -IslandLayout.queueRowHeight / 2 : 0)
     }
 }
 
-/// Keeps a row's frame where the controller can read it, and fades the row to nothing
-/// before it reaches Clear all (BrandBook section 24.4: glass ignores a mask, so the row's
-/// own opacity does it). A row is whole while its bottom is more than the gap above the
-/// button, and at opacity 0 once its bottom reaches the button's top. With the list at its
-/// full height the chosen number of rows are whole at the top of the scroll and at the
-/// bottom of it. At the top the list is cut by the menu bar's edge.
+/// Fades a row to nothing before it reaches Clear all (BrandBook section 24.4: glass ignores
+/// a mask, so the row's own opacity does it). A row is whole while its bottom is more than
+/// the gap above the button, and at opacity 0 once its bottom reaches the button's top. With
+/// the list at its full height the chosen number of rows are whole at the top of the scroll
+/// and at the bottom of it. At the top the list is cut by the menu bar's edge.
 private struct EdgeFadeRow: ViewModifier {
     nonisolated static let space = "listViewport"
 
-    let id: Int64
     /// Where the button's top edge is, measured from the top of the list.
     let buttonTop: CGFloat
-    let rowHeight: CGFloat
     /// A list that fits has nothing to fade: every row stays whole above the button.
     let scrolls: Bool
-    /// Told where the row is on every move, and with nil when it leaves.
-    let onFrame: (Int64, CGRect?) -> Void
 
     /// The latest top edge, in a box nobody observes: it changes on every scroll frame, and
     /// only a change of the opacity below is worth a redraw.
@@ -353,7 +363,7 @@ private struct EdgeFadeRow: ViewModifier {
     private func updatedOpacity() -> Double {
         guard scrolls else { return 1 }
         let fadeLength = IslandLayout.clearAllGap
-        let maxY = position.minY + rowHeight
+        let maxY = position.minY + IslandLayout.queueRowHeight
         let raw = max(0, min(1, (buttonTop - maxY) / max(1, fadeLength)))
         return (raw * 50).rounded() / 50
     }
@@ -368,19 +378,15 @@ private struct EdgeFadeRow: ViewModifier {
             .opacity(opacity)
             // A row that has faded out must not take clicks.
             .allowsHitTesting(opacity > 0.05)
-            .onGeometryChange(for: CGRect.self) { proxy in
-                proxy.frame(in: .named(Self.space))
-            } action: { frame in
-                position.minY = frame.minY
-                onFrame(id, frame)
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.frame(in: .named(Self.space)).minY
+            } action: { minY in
+                position.minY = minY
                 refresh()
             }
-            // The list can start to scroll, or the row change height, without the row
-            // having moved.
+            // The list can start to scroll without the row having moved.
             .onChange(of: buttonTop) { refresh() }
-            .onChange(of: rowHeight) { refresh() }
             .onChange(of: scrolls) { refresh() }
-            .onDisappear { onFrame(id, nil) }
     }
 }
 
@@ -413,40 +419,32 @@ private extension View {
     }
 }
 
+/// A list row is always a headline and one line of text.
 private struct QueueRow: View {
     let item: IslandModel.Item
-    /// Opened by a swipe down: the headline keeps one line and the text wraps under it.
-    let detail: Bool
-    let height: CGFloat
     let action: () -> Void
-
-    /// What is drawn under the headline: the opened row's text, or one line of the detail.
-    private var text: String { detail ? item.notification.lines.openText : item.detail }
 
     var body: some View {
         Button(action: action) {
-            HStack(alignment: detail ? .top : .center, spacing: IslandLayout.rowGap) {
+            HStack(spacing: IslandLayout.rowGap) {
                 AppGlyph(bundleIdentifier: item.notification.bundleIdentifier, size: IslandLayout.rowIconSize)
-                    .padding(.top, detail ? IslandLayout.rowVerticalPadding : 0)
                 VStack(alignment: .leading, spacing: IslandLayout.rowLineSpacing) {
                     BannerHeadline(item: item, fontSize: 12.5)
-                    if !text.isEmpty {
-                        Text(verbatim: text)
-                            .bannerDetailStyle(lineLimit: detail ? NotificationText.previewBodyLineLimit : 1)
+                    if !item.detail.isEmpty {
+                        Text(verbatim: item.detail)
+                            .bannerDetailStyle(lineLimit: 1)
                     }
                 }
-                .fixedSize(horizontal: false, vertical: detail)
-                .padding(.top, detail ? IslandLayout.rowVerticalPadding : 0)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal, IslandLayout.rowHorizontalPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(height: height)
+            .frame(height: IslandLayout.queueRowHeight)
             .modifier(BannerGlass(radius: IslandLayout.rowCorner))
             .contentShape(RoundedRectangle(cornerRadius: IslandLayout.rowCorner, style: .continuous))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text(verbatim: item.spokenLabel(text: text)))
+        .accessibilityLabel(Text(verbatim: item.spokenLabel(text: item.detail)))
     }
 }
 
@@ -484,7 +482,7 @@ struct BannerGlass: ViewModifier {
     }
 }
 
-/// The words both Clear all buttons carry, so the menu and the list cannot drift apart.
+/// What Clear all does, for its tooltip.
 enum ClearAllCopy {
     static let warning = "Clears every notification in Notification Center. This cannot be undone."
 }
@@ -509,10 +507,12 @@ extension IslandModel.ClearState {
 /// so, and a failed step says so in the button instead of looking like success.
 private struct ClearAllButton: View {
     let state: IslandModel.ClearState
+    /// The empty list says itself what went wrong, so the button only says what it does.
+    let listIsEmpty: Bool
     let action: () -> Void
 
     var body: some View {
-        CapsuleButton(title: state.buttonTitle, action: action)
+        CapsuleButton(title: listIsEmpty && state != .clearing ? "Try again" : state.buttonTitle, action: action)
             .opacity(state == .clearing ? 0.55 : 1)
             .disabled(state == .clearing)
             .help(state.helpText)

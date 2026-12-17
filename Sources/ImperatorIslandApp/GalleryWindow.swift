@@ -27,26 +27,26 @@ enum GalleryWindow {
     }
 
     static let samples: [Sample] = [
-        Sample("com.apple.mail", "Mail", "Anna Lindqvist", "Re: Offert Q1", "Hej Goran, jag har tittat på siffrorna och det ser bra ut, men vi behöver prata om leveransdatumet innan vi går vidare."),
-        Sample("com.apple.MobileSMS", "Messages", "Maja", "", "Kommer du till middagen ikväll?"),
+        Sample("com.apple.mail", "Mail", "Anna Lindqvist", "Re: Quote for Q1", "I have looked at the numbers and they are fine, but we need to talk about the delivery date before we go on."),
+        Sample("com.apple.MobileSMS", "Messages", "Maja", "", "Are you coming to dinner tonight?"),
         Sample("com.anthropic.claudefordesktop", "Claude", "Claude", "", "Task finished: the build passes and all 136 tests are green, ready for review whenever you are."),
         Sample("com.apple.mail", "Mail", "Bounce finished", "Song: Imperator Theme", "Bounce to ~/Music/imperator-theme-bounce-final.wav"),
         Sample("com.apple.Safari", "Safari", "Download complete", "", "report.pdf"),
-        Sample("com.apple.mail", "Mail", "Peter Ek", "Fakturaunderlag november", "Bifogar underlaget, hör av dig om något saknas."),
+        Sample("com.apple.mail", "Mail", "Peter Ek", "Invoice details, November", "The details are attached. Tell me if something is missing."),
         Sample("com.apple.MobileSMS", "Messages", "Sara", "", "Ok!"),
         Sample("com.apple.mail", "Mail", "GitHub", "[imperator-island] Run failed", "CI / build (push) failed in 1m 12s"),
         Sample("com.apple.Safari", "Safari", "Friend suggestion: Diana Pappig", "", "Jan Altemeier and 1 other are mutual friends."),
         Sample("com.apple.iCal", "Calendar", "Standup", "", "Starts in 5 minutes"),
-        Sample("com.apple.MobileSMS", "Messages", "Mamma", "", "Glöm inte att ringa farmor, hon fyller år i morgon och har väntat på att du ska höra av dig."),
-        Sample("com.apple.reminders", "Reminders", "Reminders", "", "Skicka offerten till Anna"),
-        Sample("com.apple.mail", "Mail", "Skatteverket", "Din deklaration", "Du har ett nytt meddelande i din e-tjänst. Logga in för att läsa det."),
+        Sample("com.apple.MobileSMS", "Messages", "Mom", "", "Remember to call grandma, it is her birthday tomorrow and she has been waiting to hear from you."),
+        Sample("com.apple.reminders", "Reminders", "Reminders", "", "Send the quote to Anna"),
+        Sample("com.apple.mail", "Mail", "Tax Agency", "Your tax return", "You have a new message in your inbox. Log in to read it."),
         Sample("com.apple.Safari", "Safari", "Build finished", "", "Twelve tests passed"),
         Sample("com.anthropic.claudefordesktop", "Claude", "Claude", "", "Waiting for your answer"),
-        Sample("com.apple.MobileSMS", "Messages", "Johan", "", "Jag är påväg, 10 min"),
+        Sample("com.apple.MobileSMS", "Messages", "Johan", "", "On my way, 10 min"),
         Sample("com.apple.mail", "Mail", "Stripe", "You received a payment", "A payment of SEK 12,400.00 from Acme AB has been deposited to your account."),
-        Sample("com.apple.iCal", "Calendar", "Tandläkare", "", "Imorgon 08:30"),
+        Sample("com.apple.iCal", "Calendar", "Dentist", "", "Tomorrow 08:30"),
         Sample("com.apple.Safari", "Safari", "Software Update", "", "macOS 27.2.1 is ready to install."),
-        Sample("com.apple.mail", "Mail", "Lisa", "Re: Re: Re: Mötet", "Perfekt, då ses vi på torsdag kl 10 hos er och går igenom resten tillsammans.")
+        Sample("com.apple.mail", "Mail", "Lisa", "Re: Re: Re: Meeting", "Good, then we meet on Thursday at 10 at your office and go through the rest together.")
     ]
 
     /// The samples as list entries, newest first, each a few minutes older than the one
@@ -99,7 +99,7 @@ enum GalleryWindow {
         panel.contentView = NSHostingView(rootView: root)
         panel.center()
         panel.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         window = panel
     }
 }

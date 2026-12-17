@@ -26,18 +26,11 @@ final class IslandModel {
     /// Set by the controller when the list opens: the height of as many rows as the Max
     /// pills setting says, kept inside the screen it opens on.
     var listMaxHeight: CGFloat = 400
-    /// Set by the controller's pointer tracking, which is the only reader. Hover belongs to
-    /// the form, never to the empty rectangle around it. Not observed: no view reads it.
-    @ObservationIgnored var isPointerInside = false
-    /// Where each list row is drawn, in the list's own coordinates, kept by the rows as they
-    /// move. The controller finds the row under the pointer from these, so a scrolled list
-    /// names the right row. Not observed: it changes on every scroll frame.
-    @ObservationIgnored var rowFrames: [Int64: CGRect] = [:]
+    /// Why the app cannot read notifications, nil while it can. An empty list then says
+    /// this instead of claiming that there is nothing.
+    var storeProblem: String?
     private(set) var item: Item?
     private(set) var queued: [Item] = []
-    /// The row opened inside the list, if any. One at a time: a second swipe on
-    /// another row opens that one and closes the first.
-    private(set) var detailRowID: Int64?
     /// Starts at the banner width, so the first layout is the right width before the first
     /// presentation sets the real one.
     var contentWidth: CGFloat = IslandMetrics.collapsedWidth
@@ -50,6 +43,8 @@ final class IslandModel {
     /// re-measure or restart its countdown for something it is not showing yet.
     var onQueueChange: (() -> Void)?
     var onOpen: ((Item) -> Void)?
+    /// The empty list without access to the store: a click goes where that is fixed.
+    var onRequestSettings: (() -> Void)?
     /// The list's Clear all button. It asks the app to clear, at once and without a question.
     var onRequestClearAll: (() -> Void)?
 
@@ -90,60 +85,23 @@ final class IslandModel {
         return all
     }
 
-    /// Height of every row as drawn. An opened row is measured from its own text, the
-    /// rest are the fixed row height.
-    var rowHeights: [CGFloat] {
-        let textWidth = max(0, contentWidth - IslandLayout.rowTextInset)
-        return rows.map { row in
-            guard row.id == detailRowID else { return IslandLayout.queueRowHeight }
-            return IslandLayout.detailRowHeight(text: row.notification.lines.openText, width: textWidth)
-        }
-    }
-
     /// The window height of the open list: the list, the gap under the menu bar and the air
     /// under the last element. The one place the view and the controller read it from.
     var listWindowHeight: CGFloat {
         listLayout.height + IslandMetrics.topMargin + IslandLayout.listBottomPadding
     }
 
-    /// The row under a point, `y` points down from the top of the list window, or nil in
-    /// the gaps, above the first row and under the last. A row that has faded out under
-    /// Clear all is not under the pointer.
-    func rowID(atListY y: CGFloat) -> Int64? {
-        let buttonTop = listLayout.height + IslandMetrics.topMargin - IslandLayout.clearAllBand
-        guard y < buttonTop else { return nil }
-        return rows.first { row in
-            guard let frame = rowFrames[row.id] else { return false }
-            return y >= frame.minY && y < frame.maxY
-        }?.id
-    }
-
-    /// The rows with their gaps, the gap above Clear all and the button's band: what the
-    /// list needs to show everything without scrolling.
-    private static func contentHeight(of heights: [CGFloat]) -> CGFloat {
-        let gaps = CGFloat(max(0, heights.count - 1)) * IslandLayout.rowSpacing
-        return heights.reduce(0, +) + gaps + IslandLayout.clearAllBand + IslandLayout.clearAllGap
-    }
-
-    /// True when the rows plus the button are taller than the cap, so the list scrolls and
-    /// its rows fade out before the Clear all band.
-    var listScrolls: Bool { listLayout.scrolls }
-
-    /// Row heights, list height and whether it scrolls, from one measurement of the rows,
-    /// for a view that needs all three in the same layout pass.
-    var listLayout: (heights: [CGFloat], height: CGFloat, scrolls: Bool) {
-        let heights = rowHeights
-        guard !heights.isEmpty else {
-            return (heights, min(listMaxHeight, IslandLayout.queueRowHeight), false)
+    /// The height of the list and whether it scrolls: the rows with their gaps, the gap
+    /// above Clear all and the button's band, up to the cap.
+    var listLayout: (height: CGFloat, scrolls: Bool) {
+        let count = rows.count
+        guard count > 0 else {
+            // One row, and the button again when a clear failed: it is the way to try again.
+            let height = clearFailure == nil ? IslandLayout.queueRowHeight : IslandLayout.maxListHeight(visibleRows: 1)
+            return (min(listMaxHeight, height), false)
         }
-        let content = Self.contentHeight(of: heights)
-        return (heights, min(listMaxHeight, content), content > listMaxHeight)
-    }
-
-    /// A swipe down on an opened list. The row under the pointer opens or closes; a
-    /// gesture outside the rows closes whatever was open.
-    func toggleDetail(for id: Int64?) {
-        apply(queue.toggleDetail(for: id))
+        let content = IslandLayout.maxListHeight(visibleRows: count)
+        return (min(listMaxHeight, content), content > listMaxHeight)
     }
 
     /// A click on the pill. The rule lives in `PillClickState`; the model only owns the
@@ -184,11 +142,31 @@ final class IslandModel {
         onOpen?(row)
     }
 
+    /// The fade out has started, and `dismiss` follows when it is done.
+    func beginDismiss() {
+        queue.beginDismiss()
+    }
+
+    var isDismissing: Bool { queue.isDismissing }
+
+    /// Nobody can see the screen: arrivals wait until somebody can.
+    func setPaused(_ paused: Bool) {
+        apply(queue.setPaused(paused))
+    }
+
     /// Swipe up, a click elsewhere, or the auto collapse timer.
     func dismiss() {
         guard item != nil || phase == .expanded else { return }
+        // A failed clear has been read once its list closes. It must not stay on the button.
+        if phase == .expanded, clearFailure != nil { clearState = .idle }
         cancelPendingOpen()
         apply(queue.dismiss())
+    }
+
+    /// What went wrong with the last clear, until the list that says so has closed.
+    var clearFailure: String? {
+        if case .failed(let reason) = clearState { return reason }
+        return nil
     }
 
     /// A click on the pill: opens the app that sent it.
@@ -225,7 +203,7 @@ final class IslandModel {
     @discardableResult
     func removeQueued(recordIDs: Set<Int64>) -> Bool {
         guard !recordIDs.isEmpty else { return false }
-        let change = queue.remove { recordIDs.contains($0.id) }
+        let change = queue.removeVanished(recordIDs: recordIDs)
         apply(change)
         return !change.isEmpty
     }
@@ -264,7 +242,6 @@ final class IslandModel {
         if phase != queue.phase { phase = queue.phase }
         if item != queue.current { item = queue.current }
         if queued != queue.queued { queued = queue.queued }
-        if detailRowID != queue.detailRowID { detailRowID = queue.detailRowID }
         if change.contains(.queue) { onQueueChange?() }
         if change.contains(.showing) { onChange?() }
     }

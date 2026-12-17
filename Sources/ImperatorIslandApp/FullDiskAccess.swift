@@ -3,14 +3,16 @@ import IslandCore
 
 /// Full Disk Access is what macOS requires before any app may read the notification
 /// store. There is no way to trigger the prompt from code: the app detects the
-/// denial, sends the user to the right pane, and offers a re-check for afterwards.
+/// denial, sends the user to Privacy & Security, and offers a re-check for afterwards.
 enum FullDiskAccess {
     static var notificationSettingsURL: URL? {
         URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")
     }
 
+    /// macOS 27.3 no longer opens the Full Disk Access page from a link. This one stops a
+    /// click short: Privacy & Security, scrolled to the Full Disk Access row.
     static var privacySettingsURL: URL? {
-        URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
+        URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles")
     }
 
     static func openPrivacySettings() {

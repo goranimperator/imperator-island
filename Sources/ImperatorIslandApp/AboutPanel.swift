@@ -44,7 +44,7 @@ enum AboutPanel {
 
     static func show() {
         if let existing = panel, existing.isVisible {
-            NSApp.activate()
+            AppActivation.bringForward()
             existing.makeKeyAndOrderFront(nil)
             return
         }
@@ -52,7 +52,7 @@ enum AboutPanel {
         panel.center()
         // Ordering front is not enough from an LSUIElement app: without the activation the
         // panel is created behind whatever the user was in.
-        NSApp.activate()
+        AppActivation.bringForward()
         panel.makeKeyAndOrderFront(nil)
         self.panel = panel
     }

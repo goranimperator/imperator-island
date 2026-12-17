@@ -14,7 +14,3 @@ A press and drag down from the menu bar never reached the app, so it was removed
 - A scroll inside the island never closes the list. Closing is a click outside, Escape, or a scroll up in the menu bar.
 
 Log line to look for: `menu bar scroll, list opened`.
-
-## Not checked on a real gesture
-
-- A scroll down inside the island (opening a row), and the pointer's row lookup in a scrolled list. The lookup reads the rows' drawn frames and has been checked by reading the code, not by scrolling.

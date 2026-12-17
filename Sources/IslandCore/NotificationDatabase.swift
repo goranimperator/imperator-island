@@ -5,10 +5,11 @@ import SQLite3
 /// writes. macOS has no public API for observing other apps' notifications, so the
 /// store is the only supported-by-observation route.
 ///
-/// The store is copied to a scratch folder before it is opened. Reason: it is
-/// SQLite in WAL mode and the daemon holds it open, so a reader that opened the
-/// original would either take locks it has no right to take or miss the newest
-/// frames still sitting in `db-wal`. A copy sees both files and touches neither.
+/// The store is read into memory before it is opened. Reason: it is SQLite in WAL mode and
+/// the daemon holds it open, so a reader that opened the original would either take locks
+/// it has no right to take or miss the newest frames still sitting in `db-wal`. The copy
+/// sees both files and touches neither. It is never written to disk: only an app with Full
+/// Disk Access can read the store, and a copy in a temporary folder has no such guard.
 public struct NotificationDatabase: Sendable {
     public enum AccessError: Error, Equatable {
         case permissionDenied
@@ -17,7 +18,7 @@ public struct NotificationDatabase: Sendable {
     }
 
     /// macOS 15 and later keep the store in a group container, and that is the only
-    /// shape this app can run on: its deployment target is macOS 27.2. The older
+    /// shape this app can run on: its deployment target is macOS 27. The older
     /// per-user darwin folder is not probed, so a missing store means a missing
     /// store and not a path from a release this build can never meet.
     public static var candidateURLs: [URL] {
@@ -58,9 +59,16 @@ public struct NotificationDatabase: Sendable {
     static let notificationTables = ["record", "delivered", "displayed", "requests"]
 
     public let databaseURL: URL
+    /// How one store file is read. A test replaces it to let the daemon write halfway.
+    private let readFile: @Sendable (URL) throws -> Data
 
     public init(databaseURL: URL) {
+        self.init(databaseURL: databaseURL) { try Data(contentsOf: $0) }
+    }
+
+    init(databaseURL: URL, readFile: @escaping @Sendable (URL) throws -> Data) {
         self.databaseURL = databaseURL
+        self.readFile = readFile
     }
 
     // MARK: - Snapshot
@@ -68,7 +76,7 @@ public struct NotificationDatabase: Sendable {
     /// One open copy of the store. Every question asked of it goes to the same copy, so
     /// a read costs one copy of the files and one look at the schema however many
     /// questions it asks. Valid only inside the `withSnapshot` closure that made it: the
-    /// copy is deleted when that closure returns.
+    /// copy is gone when that closure returns.
     public struct Snapshot {
         let store: OpaquePointer
         /// Whether `record` has the `presented` column. Asked once per snapshot instead
@@ -85,7 +93,7 @@ public struct NotificationDatabase: Sendable {
         public func maxRecordID() throws -> Int64 {
             let statement = try prepare("SELECT MAX(rec_id) FROM record")
             defer { sqlite3_finalize(statement) }
-            guard sqlite3_step(statement) == SQLITE_ROW else { return 0 }
+            guard try nextRow(statement) else { return 0 }
             return sqlite3_column_int64(statement, 0)
         }
 
@@ -94,7 +102,7 @@ public struct NotificationDatabase: Sendable {
         public func recordCount() throws -> Int {
             let statement = try prepare("SELECT COUNT(*) FROM record")
             defer { sqlite3_finalize(statement) }
-            guard sqlite3_step(statement) == SQLITE_ROW else { return 0 }
+            guard try nextRow(statement) else { return 0 }
             return Int(sqlite3_column_int64(statement, 0))
         }
 
@@ -128,7 +136,7 @@ public struct NotificationDatabase: Sendable {
             var rawRecords = 0
             var silenced = 0
             var newest: Int64?
-            while sqlite3_step(statement) == SQLITE_ROW {
+            while try nextRow(statement) {
                 rawRecords += 1
                 let row = NotificationDatabase.notification(from: statement)
                 newest = row.recordID
@@ -174,7 +182,7 @@ public struct NotificationDatabase: Sendable {
             sqlite3_bind_int64(statement, 2, recordID)
             sqlite3_bind_int(statement, 3, Int32(limit))
             var results: [IslandNotification] = []
-            while sqlite3_step(statement) == SQLITE_ROW {
+            while try nextRow(statement) {
                 if let notification = NotificationDatabase.notification(from: statement).notification {
                     results.append(notification)
                 }
@@ -199,7 +207,7 @@ public struct NotificationDatabase: Sendable {
                 for (offset, id) in slice.enumerated() {
                     sqlite3_bind_int64(statement, Int32(offset + 1), id)
                 }
-                while sqlite3_step(statement) == SQLITE_ROW {
+                while try nextRow(statement) {
                     present.insert(sqlite3_column_int64(statement, 0))
                 }
                 start += chunkSize
@@ -220,7 +228,7 @@ public struct NotificationDatabase: Sendable {
             var parsed = 0
             var presented = 0
             var shapes: [String] = []
-            while sqlite3_step(statement) == SQLITE_ROW {
+            while try nextRow(statement) {
                 raw += 1
                 if sqlite3_column_int(statement, 1) == 1 { presented += 1 }
                 let blobCount = sqlite3_column_bytes(statement, 0)
@@ -318,6 +326,10 @@ public struct NotificationDatabase: Sendable {
                 throw AccessError.unreadable(String(cString: sqlite3_errmsg(store)))
             }
             return statement
+        }
+
+        private func nextRow(_ statement: OpaquePointer) throws -> Bool {
+            try NotificationDatabase.nextRow(statement, in: store)
         }
     }
 
@@ -506,7 +518,8 @@ public struct NotificationDatabase: Sendable {
             title: payload.title ?? "",
             subtitle: payload.subtitle ?? "",
             body: String((payload.body ?? "").prefix(4000)),
-            deliveredAt: deliveredAt
+            deliveredAt: deliveredAt,
+            link: NotificationLink.find(inPlist: data, bundleIdentifier: identifier)
         )
         return (notification.isEmpty ? nil : notification, recordID, presented)
     }
@@ -514,53 +527,66 @@ public struct NotificationDatabase: Sendable {
     // MARK: - Store access
 
     private func withStore<T>(_ body: (OpaquePointer) throws -> T) throws -> T {
-        // The snapshot is the folder, not the file: removing the file alone would
-        // leave one empty folder behind per read.
-        let folder = try makeSnapshot()
-        defer { try? FileManager.default.removeItem(at: folder) }
-
+        let image = try makeSnapshot()
         var handle: OpaquePointer?
-        let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX
-        let path = folder.appendingPathComponent("db").path
-        guard sqlite3_open_v2(path, &handle, flags, nil) == SQLITE_OK, let store = handle else {
+        guard sqlite3_open_v2(":memory:", &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK,
+              let store = handle else {
             let message = handle.map { String(cString: sqlite3_errmsg($0)) } ?? "could not open the store"
             if let handle { sqlite3_close(handle) }
             throw AccessError.unreadable(message)
         }
         defer { sqlite3_close(store) }
-        sqlite3_busy_timeout(store, 500)
+        // SQLite owns this buffer from here on and frees it with the connection, also when
+        // it refuses the image.
+        guard !image.isEmpty, let buffer = sqlite3_malloc64(UInt64(image.count)) else {
+            throw AccessError.unreadable("the store is empty")
+        }
+        image.copyBytes(to: UnsafeMutableRawBufferPointer(start: buffer, count: image.count))
+        let flags = UInt32(SQLITE_DESERIALIZE_FREEONCLOSE | SQLITE_DESERIALIZE_READONLY)
+        guard sqlite3_deserialize(
+            store, "main", buffer.assumingMemoryBound(to: UInt8.self), Int64(image.count), Int64(image.count), flags
+        ) == SQLITE_OK else {
+            throw AccessError.unreadable(String(cString: sqlite3_errmsg(store)))
+        }
         return try body(store)
     }
 
-    /// Copies `db`, `db-wal` and `db-shm` into a fresh scratch folder and returns the
-    /// folder. The caller removes it, so a half written copy never outlives one read.
-    private func makeSnapshot() throws -> URL {
-        let manager = FileManager.default
-        let folder = manager.temporaryDirectory
-            .appendingPathComponent("ImperatorIslandStore", isDirectory: true)
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    /// Reads `db` and `db-wal` and returns them as one database. `db-shm` is not needed: it
+    /// is an index of the log.
+    ///
+    /// Two files cannot be read in one step. If the daemon moves the log into `db` between
+    /// the two, the result is a store without its newest rows, and those rows would count as
+    /// cleared. So the files are looked at before and after, and a copy that was written into
+    /// is made again.
+    private func makeSnapshot() throws -> Data {
+        let log = URL(fileURLWithPath: databaseURL.path + "-wal")
         do {
-            try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+            for _ in 0..<Self.copyAttempts {
+                let before = StoreSignature(of: databaseURL)
+                let copied = Result {
+                    let database = try readFile(databaseURL)
+                    let hasLog = FileManager.default.fileExists(atPath: log.path)
+                    return (database, hasLog ? try readFile(log) : Data())
+                }
+                if before == StoreSignature(of: databaseURL) {
+                    let (database, frames) = try copied.get()
+                    return WriteAheadLog.apply(frames, to: database)
+                }
+            }
+            throw AccessError.unreadable("the store was written to during every copy")
         } catch {
-            throw AccessError.unreadable(error.localizedDescription)
+            throw error as? AccessError ?? Self.mapCopyError(error)
         }
-
-        let target = folder.appendingPathComponent("db")
-        do {
-            try manager.copyItem(at: databaseURL, to: target)
-        } catch {
-            // A copy that never happened must not leave its half folder behind.
-            try? manager.removeItem(at: folder)
-            throw Self.mapCopyError(error)
-        }
-
-        for suffix in ["-wal", "-shm"] {
-            let source = URL(fileURLWithPath: databaseURL.path + suffix)
-            guard manager.fileExists(atPath: source.path) else { continue }
-            try? manager.copyItem(at: source, to: URL(fileURLWithPath: target.path + suffix))
-        }
-        return folder
     }
+
+    /// Earlier builds copied the store to a temporary folder for each read, and left
+    /// the copy there when they were killed halfway. It holds the text of notifications, so
+    /// it is deleted.
+    public static func removeOldCopies(in folder: URL = FileManager.default.temporaryDirectory) {
+        try? FileManager.default.removeItem(at: folder.appendingPathComponent("ImperatorIslandStore", isDirectory: true))
+    }
+
+    private static let copyAttempts = 5
 
     /// A copy fails in Cocoa terms, not POSIX ones: no such file arrives as 260 and no
     /// permission as 257, with the POSIX code tucked underneath. "Missing" and "denied"
@@ -600,6 +626,17 @@ public struct NotificationDatabase: Sendable {
         }
     }
 
+    /// Moves to the next row, false at the end. Anything else is an error and must not pass
+    /// for the end: a query that stopped early would report every row it did not reach as
+    /// gone.
+    private static func nextRow(_ statement: OpaquePointer?, in store: OpaquePointer) throws -> Bool {
+        switch sqlite3_step(statement) {
+        case SQLITE_ROW: return true
+        case SQLITE_DONE: return false
+        default: throw AccessError.unreadable(String(cString: sqlite3_errmsg(store)))
+        }
+    }
+
     private static func tableNames(in store: OpaquePointer) throws -> [String] {
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
@@ -608,7 +645,7 @@ public struct NotificationDatabase: Sendable {
             throw AccessError.unreadable(String(cString: sqlite3_errmsg(store)))
         }
         var names: [String] = []
-        while sqlite3_step(statement) == SQLITE_ROW {
+        while try nextRow(statement, in: store) {
             if let name = sqlite3_column_text(statement, 0) { names.append(String(cString: name)) }
         }
         return names

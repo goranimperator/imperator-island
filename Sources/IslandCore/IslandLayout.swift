@@ -4,7 +4,6 @@ import Foundation
 /// Geometry that depends on the text being shown. The controller measures the real
 /// banner; every banner and every list row share one width.
 public enum IslandLayout {
-    private static let bodyFontSize: CGFloat = 12
     /// The app icon on a banner, and in a list row: the same size in both.
     public static let bannerIconSize: CGFloat = 32
     /// A rounded rectangle, not a capsule, like an iPhone banner.
@@ -57,8 +56,7 @@ public enum IslandLayout {
         return count * queueRowHeight + (count - 1) * rowSpacing + clearAllBand + clearAllGap
     }
 
-    /// A list row has the banner's icon and corner, and its own paddings, which the text
-    /// width and the opened row's height are worked out from.
+    /// A list row has the banner's icon and corner, and its own paddings.
     public static let rowIconSize: CGFloat = bannerIconSize
     public static let rowCorner: CGFloat = bannerCorner
     public static let rowHorizontalPadding: CGFloat = bannerPadding
@@ -66,28 +64,6 @@ public enum IslandLayout {
     public static let rowGap: CGFloat = bannerGap
     /// The gap between the headline and the text under it.
     public static let rowLineSpacing: CGFloat = 1
-    /// The headline's line height, with a point to spare so the text never touches the
-    /// row's edge.
-    public static let rowTitleLineHeight: CGFloat = 17
-    public static let rowTextInset: CGFloat = 2 * listPadding + 2 * rowHorizontalPadding + rowIconSize + rowGap
     /// Air under the list's last element, inside the window.
     public static let listBottomPadding: CGFloat = 12
-
-    /// How tall a row is when its notification is opened in the list: one line of headline,
-    /// then the text wrapped to at most `NotificationText.previewBodyLineLimit` lines. The
-    /// number is measured, not guessed, so the window and the row can never disagree about
-    /// how much room the text needs.
-    public static func detailRowHeight(text: String, width: CGFloat) -> CGFloat {
-        let bodyFont = NSFont.systemFont(ofSize: bodyFontSize)
-        let lineHeight = ceil(bodyFont.ascender - bodyFont.descender + bodyFont.leading)
-        let maxBody = lineHeight * CGFloat(NotificationText.previewBodyLineLimit)
-        let rect = (text as NSString).boundingRect(
-            with: NSSize(width: max(0, width), height: .greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: [.font: bodyFont]
-        )
-        let bodyHeight = min(maxBody, ceil(rect.height))
-        let content = rowVerticalPadding + rowTitleLineHeight + rowLineSpacing + bodyHeight + rowVerticalPadding
-        return max(queueRowHeight, ceil(content))
-    }
 }

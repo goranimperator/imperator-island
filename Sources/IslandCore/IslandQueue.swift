@@ -11,9 +11,15 @@ public struct IslandQueue: Sendable {
     }
 
     public struct Entry: Identifiable, Equatable, Sendable {
-        /// `record.rec_id`, or a negative id for something the app made up itself, such
-        /// as the test notification.
-        public let id: Int64
+        /// What tells one notification from another. The store gives a record id to a new
+        /// row once the newest one is gone, so the id alone names several notifications
+        /// over a day.
+        public struct ID: Hashable, Sendable {
+            public let recordID: Int64
+            public let deliveredAt: Date
+        }
+
+        public let id: ID
         public let notification: IslandNotification
         public let appName: String
         /// The bold first line: the notification's own, or the app's name when it sent
@@ -22,8 +28,12 @@ public struct IslandQueue: Sendable {
         /// The text under the headline, subtitle and body as one run, cut to the limits.
         public let detail: String
 
+        /// `record.rec_id`, or a negative id for something the app made up itself, such
+        /// as the test notification.
+        public var recordID: Int64 { id.recordID }
+
         public init(notification: IslandNotification, appName: String) {
-            self.id = notification.id
+            self.id = ID(recordID: notification.id, deliveredAt: notification.deliveredAt)
             self.notification = notification
             self.appName = appName
             let lines = notification.lines
@@ -51,16 +61,19 @@ public struct IslandQueue: Sendable {
     /// What waits behind `current`, oldest first. While the history list is open these
     /// are the history rows it draws.
     public private(set) var queued: [Entry] = []
-    /// The row opened inside the list, if any. One at a time.
-    public private(set) var detailRowID: Int64?
     /// What the island has already shown, newest first, so the menu bar gesture can
     /// open it after the pill has gone.
     public private(set) var history: [Entry] = []
     /// True while the list shows `history` instead of live rows.
     public private(set) var isHistoryList = false
-    /// Live arrivals while the history list is open. They wait here, apart from the
-    /// history rows in `queued`, and take the screen when the list closes.
+    /// Live arrivals while the history list is open, or while a list fades out. They wait
+    /// here, apart from the rows the list draws, and take the screen when it has closed.
     public private(set) var held: [Entry] = []
+    /// The user asked for what is on screen to go, and it is on its way out. Nothing that
+    /// happens to the queue meanwhile may bring it back; only opening the list does.
+    public private(set) var isDismissing = false
+    /// Nobody can see the screen: it is locked or asleep. Arrivals wait in the queue.
+    public private(set) var isPaused = false
 
     public init() {}
 
@@ -72,18 +85,19 @@ public struct IslandQueue: Sendable {
         return all
     }
 
-    /// Record ids worth checking against the store after a read: everything shown or
-    /// waiting to be. Ids the app made up are left out, since no row ever carries them
-    /// and the check would report them gone at once.
+    /// Record ids worth checking against the store after a read: what is live, on screen or
+    /// waiting. The history is what was shown, so it stays when a row leaves the store. Ids
+    /// the app made up are left out, since no row ever carries them and the check would
+    /// report them gone at once.
     public var trackedRecordIDs: [Int64] {
-        (rows + held).map(\.id).filter { $0 > 0 }
+        ((isHistoryList ? [] : rows) + held).map(\.recordID).filter { $0 > 0 }
     }
 
     /// Notifications nobody has seen yet, for the menu bar badge: the queue behind the
     /// pill, or the live arrivals held behind an open history list. The history rows
     /// the list is drawing were seen already.
     public var pendingCount: Int {
-        isHistoryList ? held.count : queued.count
+        isHistoryList ? held.count : queued.count + held.count
     }
 
     /// A new notification. One at a time on screen: a burst queues up and each gets the
@@ -91,18 +105,16 @@ public struct IslandQueue: Sendable {
     public mutating func present(_ entry: Entry) -> Change {
         // The same row twice is one notification.
         let known = rows + held + history
-        if known.contains(where: { $0.id == entry.id && $0.notification.deliveredAt == entry.notification.deliveredAt }) {
-            return []
-        }
-        // The same id with another delivery time is an older row whose id the store has
-        // reused, which it only does once that row is gone. The old entry goes, so no
-        // list ever holds one id twice and nothing stale lingers under a live id.
-        let removal = removeEntries(where: { $0.id == entry.id }, remember: false)
-        if isHistoryList {
+        if known.contains(where: { $0.id == entry.id }) { return [] }
+        // The same record id with another delivery time is an older row whose id the store
+        // has reused, which it only does once that row is gone. A live entry goes with its
+        // row; what was already shown stays in the history.
+        let removal = removeLive { $0.recordID == entry.recordID }
+        if isHistoryList || (isDismissing && phase == .expanded) {
             held = QueueTrim.keepNewest(held + [entry])
             return removal.change.union(.queue)
         }
-        if current != nil || removal.removedCurrent {
+        if current != nil || removal.removedCurrent || isPaused {
             // A stale row that was on screen closes first, through the same path as any
             // other close, and the new one waits its turn behind it.
             queued = QueueTrim.keepNewest(queued + [entry])
@@ -111,7 +123,6 @@ public struct IslandQueue: Sendable {
             return removal.change.union(phase == .expanded ? [.queue, .showing] : .queue)
         }
         current = entry
-        detailRowID = nil
         phase = .collapsed
         return removal.change.union(.showing)
     }
@@ -119,6 +130,7 @@ public struct IslandQueue: Sendable {
     /// From the pill to the list.
     public mutating func expand() -> Change {
         guard current != nil else { return [] }
+        isDismissing = false
         phase = .expanded
         return .showing
     }
@@ -128,7 +140,17 @@ public struct IslandQueue: Sendable {
     /// first, the way the queue was read. With nothing at all the empty list opens,
     /// which answers the gesture better than a menu that ignores it.
     public mutating func showList() -> Change {
-        if phase == .expanded { return [] }
+        if phase == .expanded {
+            guard isDismissing else { return [] }
+            // Asked for again while it fades out: it stays, with what arrived meanwhile.
+            isDismissing = false
+            if !isHistoryList {
+                queued = QueueTrim.keepNewest(queued + held)
+                held = []
+            }
+            return [.queue, .showing]
+        }
+        isDismissing = false
         var change: Change = []
         if current == nil, queued.isEmpty, !history.isEmpty {
             queued = history.reversed()
@@ -141,7 +163,6 @@ public struct IslandQueue: Sendable {
         }
         if current == nil {
             current = queued.removeFirst()
-            detailRowID = nil
             change.insert(.queue)
         }
         phase = .expanded
@@ -155,20 +176,19 @@ public struct IslandQueue: Sendable {
         guard current != nil, phase == .expanded else { return [] }
         if isHistoryList { return closeHistoryList() }
         phase = .collapsed
-        detailRowID = nil
         return .showing
     }
 
-    /// A swipe down on an opened list. The row under the pointer opens or closes; a
-    /// gesture outside the rows closes whatever was open.
-    public mutating func toggleDetail(for id: Int64?) -> Change {
-        guard phase == .expanded else { return [] }
-        if let id, rows.contains(where: { $0.id == id }) {
-            detailRowID = detailRowID == id ? nil : id
-        } else {
-            detailRowID = nil
-        }
-        return .showing
+    /// The island starts to fade out. `dismiss` follows when it is off screen.
+    public mutating func beginDismiss() {
+        isDismissing = current != nil || phase == .expanded
+    }
+
+    /// The screen went out of sight, or came back. What waited is shown from here on.
+    public mutating func setPaused(_ paused: Bool) -> Change {
+        guard isPaused != paused else { return [] }
+        isPaused = paused
+        return paused ? [] : presentNext()
     }
 
     /// Swipe up, a click elsewhere, or the auto collapse timer. What was on screen goes
@@ -185,16 +205,33 @@ public struct IslandQueue: Sendable {
         } else if let current {
             remember(current)
         }
-        current = nil
-        detailRowID = nil
-        phase = .hidden
+        hide()
         return .showing
     }
 
-    /// Every entry that matches, wherever it waits: its sender came to the front, or
-    /// its row left the store. An entry that was on screen is remembered in the history.
+    /// Every entry that matches, the history included: its sender came to the front, so it
+    /// has been read.
     public mutating func remove(where matches: (Entry) -> Bool) -> Change {
-        removeEntries(where: matches, remember: true).change
+        history.removeAll(where: matches)
+        guard isHistoryList else { return removeLive(where: matches).change }
+        let before = queued.count + held.count
+        queued.removeAll(where: matches)
+        held.removeAll(where: matches)
+        var change: Change = queued.count + held.count == before ? [] : [.queue, .showing]
+        if let current, matches(current) {
+            // An open list loses a row and keeps the rest, whichever row it was.
+            if queued.isEmpty { return closeHistoryList() }
+            self.current = queued.removeFirst()
+            change = [.queue, .showing]
+        }
+        return change
+    }
+
+    /// Live entries whose rows left the store: cleared in Notification Center, or taken
+    /// back by the sender. One that was on screen is remembered, and the history keeps what
+    /// it has.
+    public mutating func removeVanished(recordIDs: Set<Int64>) -> Change {
+        removeLive { recordIDs.contains($0.recordID) }.change
     }
 
     /// Clear all: everything goes, the history and held arrivals too.
@@ -203,57 +240,47 @@ public struct IslandQueue: Sendable {
         held.removeAll()
         history.removeAll()
         isHistoryList = false
-        current = nil
-        detailRowID = nil
-        phase = .hidden
+        hide()
         return [.queue, .showing]
     }
 
     /// The next waiting entry, once the island has closed. A no-op while something is
-    /// on screen, while a history list is open, or when nothing waits.
+    /// on screen, while a history list is open, while nobody can see the screen, or when
+    /// nothing waits.
     public mutating func presentNext() -> Change {
-        guard !isHistoryList, current == nil, !queued.isEmpty else { return [] }
+        guard !isPaused, phase == .hidden, current == nil, !queued.isEmpty else { return [] }
         current = queued.removeFirst()
-        detailRowID = nil
         phase = .collapsed
         return [.queue, .showing]
     }
 
     // MARK: - Internals
 
-    private mutating func removeEntries(
-        where matches: (Entry) -> Bool,
-        remember rememberCurrent: Bool
-    ) -> (change: Change, removedCurrent: Bool) {
-        let queuedBefore = queued.count
-        let heldBefore = held.count
-        queued.removeAll(where: matches)
+    /// Takes live entries away: what waits, what is held, and what is on screen. The rows of
+    /// an open history list are not live and stay.
+    private mutating func removeLive(where matches: (Entry) -> Bool) -> (change: Change, removedCurrent: Bool) {
+        let before = queued.count + held.count
+        if !isHistoryList { queued.removeAll(where: matches) }
         held.removeAll(where: matches)
-        history.removeAll(where: matches)
-        var change: Change = queued.count != queuedBefore || held.count != heldBefore ? [.queue, .showing] : []
-        var removedCurrent = false
-        if let current, matches(current) {
-            removedCurrent = true
-            if isHistoryList {
-                // The history list loses the row it opens on, and closes. Nothing it
-                // held comes back as a pill; the live arrivals it held do.
-                change.formUnion(closeHistoryList())
-            } else {
-                if rememberCurrent { remember(current) }
-                if phase == .expanded, !queued.isEmpty {
-                    // An open list loses a row and keeps the rest, whichever row it was.
-                    self.current = queued.removeFirst()
-                } else {
-                    self.current = nil
-                    phase = .hidden
-                }
-                change.formUnion([.queue, .showing])
-            }
+        let change: Change = queued.count + held.count == before ? [] : [.queue, .showing]
+        guard !isHistoryList, let current, matches(current) else { return (change, false) }
+        remember(current)
+        if phase == .expanded, !queued.isEmpty {
+            // An open list loses a row and keeps the rest, whichever row it was.
+            self.current = queued.removeFirst()
+        } else {
+            hide()
         }
-        if let open = detailRowID, !rows.contains(where: { $0.id == open }) {
-            detailRowID = nil
-        }
-        return (change, removedCurrent)
+        return ([.queue, .showing], true)
+    }
+
+    /// Nothing is on screen any more. What arrived while a list faded out is next in line.
+    private mutating func hide() {
+        current = nil
+        phase = .hidden
+        isDismissing = false
+        queued = QueueTrim.keepNewest(queued + held)
+        held = []
     }
 
     /// The history rows were seen already. Closing their list drops them from the screen
@@ -261,11 +288,8 @@ public struct IslandQueue: Sendable {
     /// gesture, and hands the screen to whatever arrived while the list was open.
     private mutating func closeHistoryList() -> Change {
         isHistoryList = false
-        queued = held
-        held = []
-        current = nil
-        detailRowID = nil
-        phase = .hidden
+        queued = []
+        hide()
         return [.queue, .showing]
     }
 

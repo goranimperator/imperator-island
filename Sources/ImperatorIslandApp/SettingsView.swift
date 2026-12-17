@@ -76,9 +76,9 @@ struct SettingsView: View {
                         .font(.system(size: 12, weight: .medium))
                     Spacer(minLength: 0)
                 }
-                note("macOS keeps every delivered notification in a store that only an app with Full Disk Access can read. Grant it once, then come back here.", size: 11)
+                note("macOS keeps every delivered notification in a store that only an app with Full Disk Access can read. In Privacy & Security, click Full Disk Access and add Imperator Island with the + button. If macOS asks, choose Bypass System Protections. macOS may quit the app: open it again.", size: 11)
                 HStack(spacing: 8) {
-                    ActionButton(title: "Open Full Disk Access settings") { app.openFullDiskAccess() }
+                    ActionButton(title: "Open Privacy & Security") { app.openFullDiskAccess() }
                     ActionButton(title: "Check again") { app.checkAccessAgain() }
                 }
             }

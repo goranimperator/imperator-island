@@ -61,6 +61,17 @@ final class StatusItemController {
             self.app.showNotificationList()
             self.logger.info("status double click, list opened")
         }
+        // The overlay takes every click, so the button's own action is only what VoiceOver and
+        // the keyboard press. They have no double click: the list is an action of its own.
+        button.target = self
+        button.action = #selector(pressed)
+        button.setAccessibilityLabel(AppIdentity.name)
+        button.setAccessibilityCustomActions([
+            NSAccessibilityCustomAction(name: "Show notifications") { [weak self] in
+                self?.app.showNotificationList()
+                return true
+            }
+        ])
         overlay.onSawMouseDown = { [weak self] count in
             self?.logger.info("status mouse down \(count, privacy: .public)")
         }
@@ -83,6 +94,7 @@ final class StatusItemController {
         button.alphaValue = 1
         button.imagePosition = .imageOnly
         if button.image == nil { button.image = MenuBarIcon.make(size: 18) }
+        button.setAccessibilityValue(count > 0 ? "\(count) waiting" : nil)
 
         guard count > 0 else {
             badgeDot?.removeFromSuperview()
@@ -151,6 +163,8 @@ final class StatusItemController {
             open()
         }
     }
+
+    @objc private func pressed() { toggle() }
 
     func open() {
         if needsLayout { applyLayout() }
