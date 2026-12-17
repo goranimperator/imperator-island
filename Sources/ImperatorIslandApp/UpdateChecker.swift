@@ -200,7 +200,7 @@ struct UpdateRows: View {
                 Toggle("", isOn: $checkForUpdates)
                     .toggleStyle(.switch)
                     .scaleEffect(0.55, anchor: .trailing)
-                    .tint(Color(white: 0.55))
+                    .tint(AppColors.brand)
                     .labelsHidden()
                     .onChange(of: checkForUpdates) { _, on in
                         if on { checker.checkIfDue() }
