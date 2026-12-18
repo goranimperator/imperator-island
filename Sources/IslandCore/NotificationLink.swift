@@ -12,8 +12,16 @@ import Foundation
 /// The row is written by the sending app, so a link is only ever opened with that app.
 public enum NotificationLink {
     public static func find(inPlist data: Data, bundleIdentifier: String) -> URL? {
-        guard let record = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-              let request = record["req"] as? [String: Any] else { return nil }
+        guard let record = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else {
+            return nil
+        }
+        return find(inRecord: record, bundleIdentifier: bundleIdentifier)
+    }
+
+    /// The same, for a row that is already decoded: a row is read once and asked three
+    /// questions, not decoded three times.
+    public static func find(inRecord record: [String: Any], bundleIdentifier: String) -> URL? {
+        guard let request = record["req"] as? [String: Any] else { return nil }
         if let link = request["durl"] as? String, let url = appLink(link) { return url }
         guard let archive = request["usda"] as? Data else { return nil }
         switch bundleIdentifier.lowercased() {

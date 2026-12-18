@@ -7,7 +7,7 @@ struct SettingsView: View {
     static let width: CGFloat = 420
     /// Only on a screen too short for the whole form does the page scroll.
     private static var maxHeight: CGFloat {
-        (NSScreen.main?.visibleFrame.height ?? 900) - 80
+        ScreenGeometry.maxWindowHeight(on: NSScreen.main)
     }
 
     let app: AppDelegate

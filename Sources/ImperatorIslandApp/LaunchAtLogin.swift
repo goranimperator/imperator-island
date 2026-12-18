@@ -1,7 +1,11 @@
+import IslandCore
 import ServiceManagement
 import SwiftUI
+import os
 
 enum LaunchAtLogin {
+    private static let logger = Logger(subsystem: AppIdentity.bundleIdentifier, category: "login")
+
     static var isEnabled: Bool {
         SMAppService.mainApp.status == .enabled
     }
@@ -15,9 +19,16 @@ enum LaunchAtLogin {
             } else if SMAppService.mainApp.status == .enabled {
                 try SMAppService.mainApp.unregister()
             }
+            // A self-signed app is registered but waits for the user's approval in System
+            // Settings, Login Items. Without a pointer there the switch just snaps back.
+            if enabled, SMAppService.mainApp.status == .requiresApproval {
+                logger.notice("open at login needs approval in Login Items")
+                SMAppService.openSystemSettingsLoginItems()
+            }
         } catch {
-            // Registration can fail for an unsigned or moved bundle. The toggle
-            // reflects the real status on next open, so the UI corrects itself.
+            // Registration can fail for a moved bundle. The toggle reflects the real
+            // status afterwards, so the UI corrects itself; the log says why.
+            logger.error("open at login failed: \(error.localizedDescription, privacy: .public)")
         }
     }
 }

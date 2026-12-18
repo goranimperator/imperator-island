@@ -42,11 +42,6 @@ public enum IslandBackground: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// Clear glass, which never frosts, as against `.regular`, which always does.
-    public var isClear: Bool {
-        self == .glass || self == .darkGlass
-    }
-
     /// The system's Liquid Glass slider, `NSGlassTintAmount` in the global domain, is 0 at
     /// Clear and 1 at Tinted. The glass tint follows it from 0.15 to 0.6. That mapping is
     /// ours, not Apple's, and it matches the folder panel's.

@@ -64,11 +64,6 @@ nonisolated final class NotificationWatcher: @unchecked Sendable {
     /// Everything that touches the store or a file descriptor runs here, in order.
     /// A read can never overlap another read, and the cursor has one owner.
     private let queue = DispatchQueue(label: AppIdentity.bundleIdentifier + ".store", qos: .utility)
-    /// The fallback tick, in seconds. While every write is reported it has nothing to find,
-    /// so it runs seldom. Without access, or without a store, it is the only thing that
-    /// notices when that changes.
-    private let quietInterval = 10
-    private let searchInterval = 2
     /// A write reaches the store in several steps and can fire several events. One read
     /// this long after the first of them is enough.
     private let settleTime: DispatchTimeInterval = .milliseconds(120)
@@ -108,6 +103,15 @@ nonisolated final class NotificationWatcher: @unchecked Sendable {
     private var retryAt: Date?
     private var lastSuccessAt = Date.now
     private var lastRearmAt = Date.distantPast
+    private var vanishedGuard = VanishedGuard()
+    /// The store cannot be read for want of access or because it is not there. Nothing is
+    /// wrong with the reader then, so it neither rearms nor polls fast.
+    private var accessProblem: Bool {
+        switch lastState {
+        case .permissionDenied, .missing: return true
+        default: return false
+        }
+    }
 
     private var onNotification: NotificationHandler?
     private var onState: StateHandler?
@@ -203,7 +207,9 @@ nonisolated final class NotificationWatcher: @unchecked Sendable {
     /// One shot, set again after every tick, so the pace follows what the last one found.
     /// The leeway lets the system run it together with other work instead of waking the Mac.
     private func scheduleTick() {
-        let interval = database != nil && files?.seesEveryWrite == true ? quietInterval : searchInterval
+        let interval = WatcherPolicy.tickSeconds(
+            hasStore: database != nil, seesEveryWrite: files?.seesEveryWrite == true, accessProblem: accessProblem
+        )
         ticker?.schedule(deadline: .now() + .seconds(interval), leeway: .milliseconds(interval * 100))
     }
 
@@ -244,6 +250,7 @@ nonisolated final class NotificationWatcher: @unchecked Sendable {
     /// store on disk, and the log says so: a re-arm during normal use means something is
     /// wrong, and it must never be silent.
     private func checkHealth() {
+        guard WatcherPolicy.shouldCheckHealth(accessProblem: accessProblem) else { return }
         let silence = Date.now.timeIntervalSince(lastSuccessAt)
         guard silence > staleLimit else { return }
         guard Date.now.timeIntervalSince(lastRearmAt) > rearmCooldown else { return }
@@ -384,7 +391,12 @@ nonisolated final class NotificationWatcher: @unchecked Sendable {
 
             // One hop to the main actor per read, in order: what left the store first,
             // then what arrived, oldest first.
-            let vanished = read.vanished
+            let verdict = vanishedGuard.judge(vanished: read.vanished, trackedCount: tracked.count)
+            let vanished = verdict.apply
+            if verdict.recheck {
+                logger.notice("store read: every tracked row looks gone, reading again to be sure")
+                recheckSoon()
+            }
             if !vanished.isEmpty || !fresh.isEmpty {
                 let vanish = onVanished
                 let deliver = onNotification
@@ -393,6 +405,13 @@ nonisolated final class NotificationWatcher: @unchecked Sendable {
                     if !vanished.isEmpty { vanish(vanished) }
                     for notification in batch { deliver?(notification) }
                 }
+            }
+            if PageBacklog.hasMore(rawRecords: page.rawRecords) {
+                // A full page: the signature was taken before it, so the next tick would
+                // call the store quiet and leave the rest of the backlog unread.
+                logger.notice("store read: a full page, reading on")
+                lastSignature = nil
+                scheduleRead()
             }
             guard !fresh.isEmpty else {
                 // Equal states are not published twice, so a quiet read is silent and the
@@ -417,6 +436,12 @@ nonisolated final class NotificationWatcher: @unchecked Sendable {
         }
     }
 
+    private func recheckSoon() {
+        queue.asyncAfter(deadline: .now() + .seconds(1)) { [weak self] in
+            self?.lastSignature = nil
+            self?.scheduleRead()
+        }
+    }
     private func logHealth(_ health: NotificationDatabase.Health) {
         let shapes = health.unparsedShapes.joined(separator: " | ")
         logger.notice(
@@ -477,7 +502,9 @@ nonisolated final class NotificationWatcher: @unchecked Sendable {
         (UserDefaults.standard.object(forKey: cursorKey) as? NSNumber)?.int64Value
     }
 
+    /// Written only when it changed: a read that finds nothing new is most reads.
     private static func saveCursor(_ value: Int64) {
+        guard storedCursor() != value else { return }
         UserDefaults.standard.set(NSNumber(value: value), forKey: cursorKey)
     }
 
@@ -489,6 +516,7 @@ nonisolated final class NotificationWatcher: @unchecked Sendable {
     }
 
     private static func saveDelivery(_ value: Date) {
+        guard storedDelivery()?.timeIntervalSinceReferenceDate != value.timeIntervalSinceReferenceDate else { return }
         UserDefaults.standard.set(value.timeIntervalSinceReferenceDate, forKey: deliveryKey)
     }
 

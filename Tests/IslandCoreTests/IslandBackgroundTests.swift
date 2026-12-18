@@ -24,7 +24,6 @@ struct IslandBackgroundTests {
         #expect(IslandBackground.frost.fillOpacity == 0)
         #expect(IslandBackground.darkFrost.fillOpacity == 0.5)
         #expect(IslandBackground.darkGlass.fillOpacity == 0.25)
-        #expect(IslandBackground.allCases.filter(\.isClear) == [.glass, .darkGlass])
     }
 
     @Test("The glass tint follows the system slider from 0.15 to 0.6")

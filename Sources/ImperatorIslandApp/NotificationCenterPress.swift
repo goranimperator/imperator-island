@@ -110,9 +110,11 @@ private nonisolated final class Run {
         close()
         report(outcome)
         // The next run starts with the panel gone.
-        if !wait(1, until: { !isOnScreen }) {
+        // `isOnScreen` lists every window of the system, so it is asked a few times a
+        // second and not every few milliseconds.
+        if !wait(1, every: 0.04, until: { !isOnScreen }) {
             close()
-            wait(1) { !isOnScreen }
+            wait(1, every: 0.04) { !isOnScreen }
         }
     }
 
@@ -173,6 +175,9 @@ private nonisolated final class Run {
         var unfolded: Set<String> = []
         var lastChange = ContinuousClock.now
         var lastRows: [NotificationCenterRows.Row] = []
+        // Every look walks the panel over IPC. Quick while rows are still arriving, slower
+        // once they stop changing.
+        var delay = 0.004
         while ContinuousClock.now < end {
             let elements = panel.first(depth: 6, where: { $0.identifier == "AXNotificationListItems" })?.children ?? []
             let rows = elements.map { element in
@@ -186,6 +191,9 @@ private nonisolated final class Run {
             if rows != lastRows {
                 lastRows = rows
                 lastChange = .now
+                delay = 0.004
+            } else {
+                delay = min(delay * 1.5, 0.03)
             }
             switch NotificationCenterRows.nextStep(in: rows, toward: id, appName: appName, unfolded: unfolded) {
             case .press(let index):
@@ -197,7 +205,7 @@ private nonisolated final class Run {
                 // The rows arrive a moment after the window, and again after a stack unfolds.
                 if ContinuousClock.now - lastChange > .milliseconds(350) { return .missing }
             }
-            wait(0.004) { false }
+            wait(delay) { false }
         }
         return .missing
     }
@@ -206,11 +214,11 @@ private nonisolated final class Run {
 
     /// Keeps the run loop going while it waits, so news of a window is never late.
     @discardableResult
-    private func wait(_ seconds: Double, until isDone: () -> Bool) -> Bool {
+    private func wait(_ seconds: Double, every interval: Double = 0.003, until isDone: () -> Bool) -> Bool {
         let end = ContinuousClock.now + .seconds(seconds)
         while !isDone() {
             if ContinuousClock.now >= end { return false }
-            CFRunLoopRunInMode(.defaultMode, 0.003, true)
+            CFRunLoopRunInMode(.defaultMode, interval, true)
         }
         return true
     }

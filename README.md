@@ -6,6 +6,7 @@
 
 <p align="center">Requires macOS 27.2 or later on Apple silicon. Built and tested on macOS 27.3.</p>
 
+<p align="center"><img src="docs/banner.png" width="404" alt="Notification banners: sender icon, headline, age and two lines of text, as Liquid Glass"></p>
 <p align="center">Install at your own risk. The app is not notarized and carries no Apple Developer signature, so macOS cannot vouch for it. It is provided as is, with no warranty, under the MIT license.</p>
 
 ## Install
@@ -14,8 +15,18 @@ Download the zip from Releases, unpack it and move `Imperator Island.app` to `/A
 
 ## Permissions
 
-- **Full Disk Access**, to read the notification store. See below for why there is no other way.
+- **Full Disk Access**, to read the notification store. See below for why there is no other way. Required.
+- **Accessibility**, so a click opens the exact chat or message and not only the app. Optional: without it the app still opens, and a link in the notification is still followed.
 - **Notifications**, asked once, and only when an update is found, to announce it.
+
+The update check is the only network request the app makes. It asks GitHub for the latest release once a day, sends nothing but the app name and version, and can be switched off in Settings. Nothing you are notified about leaves the Mac.
+
+Grant the two permissions after the first launch:
+
+1. **Full Disk Access.** System Settings, Privacy & Security, Full Disk Access, `+`, choose `Imperator Island` in Applications (Shift Command G reaches `/Applications/Imperator Island.app`). On macOS 27.3, choose Bypass System Protections when the dialog asks, confirm each step and enter your password. macOS then quits the app, so open it again. A grant given before 27.3 stays.
+2. **Accessibility.** On macOS 27.3 it is listed under Privacy & Security, System & App Protection Override. Add Imperator Island with `+`, choose Override System Protections, press OK on each line of the next dialog and then Allow.
+
+Settings shows the state of both and a button to each page.
 
 ## Use
 
@@ -56,7 +67,7 @@ There is no per app switch. System Settings decides which apps may send notifica
 
 The list shows what is queued and what the island has already shown. Each row is a headline and one line of text. It keeps the last 20 shown entries, in the order they arrived, so the gesture has something to open after a banner has collapsed. An entry stays when its notification is cleared in Notification Center, and goes when its app comes to the front. Opening an entry opens its app and drops the entry; Clear all drops everything at once. Closing the list does not replay the entries as banners. With nothing to show it opens as `No notifications` in a glass island the size of a row, with no Clear all button. Without Full Disk Access it says that instead, and a click opens Settings.
 
-Every banner and row is real Liquid Glass, 356 points wide, in the background chosen in Settings. The rules for the glass are in the BrandBook, section 24. What is specific to this app:
+Every banner and row is real Liquid Glass, 356 points wide, in the background chosen in Settings. What is specific to this app:
 
 - The window's top edge is the menu bar's lower edge, and the list is cut there. The first row sits 11 points below it.
 - The list is as tall as the Max notifications in list setting, or as its rows if they are fewer, and scrolls past that. Rows fade out in the 12 points above Clear all, which floats over the bottom of the list.
@@ -77,9 +88,9 @@ One page, no tabs.
 
 - Keep on screen in seconds: 1, 2, 3, 4 or 5.
 - Max notifications in list: 4, 6, 8, 10 or 12 (default 8). A change applies the next time the list opens.
-- Background: Glass (default), Dark glass, Frost or Dark frost. Glass is clear Liquid Glass, tinted darker as the Liquid Glass slider in System Settings, Appearance moves toward Tinted. Dark glass is the same clear glass with a thin black fill under it and does not follow the slider. Frost is frosted glass, and Dark frost is frosted glass over a darker fill. Glass, Frost and Dark frost are the three choices of the folder panel in Imperator Dock Folders. It applies to the banner, the rows and Clear all at once.
+- Background: Glass (default), Dark glass, Frost or Dark frost. Glass is clear Liquid Glass, tinted darker as the Liquid Glass slider in System Settings, Appearance moves toward Tinted. Dark glass is the same clear glass with a thin black fill under it and does not follow the slider. Frost is frosted glass, and Dark frost is frosted glass over a darker fill. It applies to the banner, the rows and Clear all at once.
 - Open at Login.
-- Updates: a daily check of the latest GitHub release, Check Now, and a Download link. The one request sends only the app name and version.
+- Updates: a daily check of the latest GitHub release, on by default and switched off here, Check Now, and a Download link. The one request sends only the app name and version.
 - Access: the state of Full Disk Access and Accessibility. While one is off, Settings shows how to switch it on, with a button to it.
 - Native banners: a button to the Notifications pane.
 - Test notification.
@@ -88,7 +99,7 @@ One page, no tabs.
 
 There is no public API for reading another app's notifications. `UNUserNotificationCenter` only ever returns the caller's own. The app therefore reads the system store, `~/Library/Group Containers/group.com.apple.usernoted/db2/db`. Three consequences:
 
-- **Full Disk Access is required.** Without it the store cannot even be listed. Settings says so, and offers a button to Privacy & Security and a re-check. The grant belongs to the bundle identifier and the signing certificate. The bundle id is `com.goranimperator.ImperatorIsland`, so a copy built before the rename needs the grant once more, and Open at Login has to be switched on again. The old login item stays listed under System Settings, General, Login Items until you remove it.
+- **Full Disk Access is required.** Without it the store cannot even be listed. Settings says so, and offers a button to Privacy & Security and a re-check. The grant belongs to the bundle identifier (`com.goranimperator.ImperatorIsland`) and the signing certificate, so an update signed with the same certificate keeps it.
 - **The store is written a few seconds after the banner is drawn.** The island can therefore appear a few seconds after the notification was delivered, and a notification the sender withdraws inside that window never reaches it.
 - **Turning notifications off does not work.** With Allow notifications off, macOS never delivers the notification, so there is nothing to read. To keep the island as the only place a notification appears, turn on Do Not Disturb, or turn off Desktop for each app in Notifications. Leave Allow notifications and Notification Center on.
 
@@ -100,22 +111,22 @@ macOS hands a click on its own banner to the sending app, together with data tha
 
 ## Build
 
+You need macOS 27.3, Xcode 27.3 and a code signing identity.
+
 ```sh
-make bundle
+make bundle SIGN_IDENTITY="Imperator Dev"
 open build/ImperatorIsland.app
 ```
 
-The bundle is signed with a fixed identity, `Imperator Dev`, not ad hoc, and the identity is checked before the build starts. Full Disk Access is keyed to the bundle path plus the code requirement; an ad hoc requirement contains the cdhash, so every rebuild would look like a different app and drop the grant. The app has the hardened runtime, so no other program can load code into it and borrow its access. Another identity name, for a machine without that certificate:
+`Imperator Dev` is the author's self-signed certificate, so on another machine name your own. Make one in Keychain Access: Certificate Assistant, Create a Certificate, Identity Type Self Signed Root, Certificate Type Code Signing. Any code signing identity works, an Apple Development one too:
 
 ```sh
 make bundle SIGN_IDENTITY="Apple Development: your name (TEAMID)"
 ```
 
+The identity is checked before the build starts. Full Disk Access is keyed to the bundle path plus the code requirement. An ad hoc requirement contains the cdhash, so every rebuild would look like a different app and drop the grant. `SIGN_IDENTITY=-` signs ad hoc anyway, for a build that only has to run, and you grant Full Disk Access again after each rebuild. The app has the hardened runtime, so no other program can load code into it and borrow its access.
+
 `make desktop` puts a fresh copy on the Desktop. `make install` installs into `/Applications`, quitting a running copy first, and `make uninstall` removes it. The installed path never changes between builds, which is what keeps the Full Disk Access grant working.
-
-Granting Full Disk Access, once: System Settings, Privacy & Security, Full Disk Access, `+`, choose `Imperator Island` in Applications (Shift Command G reaches `/Applications/Imperator Island.app`). On macOS 27.3, choose Bypass System Protections when the dialog asks, confirm each step and enter your password. macOS then quits the app, so open it again. A grant given before 27.3 stays.
-
-On macOS 27.3, Accessibility for the exact click is listed under Privacy & Security, System & App Protection Override. Add Imperator Island with `+`, choose Override System Protections, press OK on each line of the next dialog and then Allow.
 
 The toolchain is the newest of everything: macOS 27.3, Xcode 27.3, Swift 6.4.4, `swift-tools-version` 6.4, Swift 6 language mode and the approachable concurrency settings of a new Xcode 27 project in every target, `defaultIsolation(MainActor.self)` for the app target, Observation instead of Combine, Swift Testing instead of XCTest. The app runs on macOS 27.2 or later, and `make bundle` stamps it with the installed SDK, which decides how AppKit draws its controls. Check the stamp after a build:
 
@@ -133,7 +144,7 @@ swift test
 
 The suite covers the store reader against a fixture database with the real schema, the plist decode, the queue and history rules, the layout and hit shapes, the gesture and monitor rules, the Clear all sequence and the delete transaction, the menu bar glyph, release version comparison and the one time settings migration. The store is read into memory, never copied to disk, and a test compares that reading with SQLite's own. The live store is not read in tests: it needs Full Disk Access, which a test process has no business holding.
 
-Probe flags drive the island without a mouse: `--samples` loads twenty made-up notifications in memory, `--gallery` opens a window with twenty banners, and `--settings` opens Settings, and `--probe-overlap`, `--probe-list`, `--probe-rows`, `--probe-morph`, `--probe-store` and `--probe-pill-height` run one scenario and exit.
+Probe flags drive the island without a mouse. They exist only in a build made with `make bundle PROBES=1`, never in a release: `--samples` loads twenty made-up notifications in memory, `--gallery` opens a window with twenty banners, and `--settings` opens Settings, and `--probe-overlap`, `--probe-list`, `--probe-rows`, `--probe-morph`, `--probe-store` and `--probe-pill-height` run one scenario and exit. `--probe-clear` clears the real Notification Center, so use it with care.
 
 ## Known limits
 
@@ -164,7 +175,6 @@ make release VERSION=x.y.z
 | `Sources/ImperatorIslandApp` | AppKit and SwiftUI shell: island panel, status item, menu, settings, About, update check. |
 | `Tests/IslandCoreTests` | Swift Testing suites for the core. |
 | `Resources` | `Info.plist` and the app icon. |
-| `GATES.md`, `NOTES.md` | Acceptance ledger and open problems. |
 
 ## License
 

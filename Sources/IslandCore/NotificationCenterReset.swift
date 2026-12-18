@@ -159,10 +159,14 @@ public struct NotificationCenterReset: Sendable {
     }
 }
 
-/// Runs a tool to completion. Blocks the calling thread, which is why only
-/// `NotificationCenterReset.run`, off the main actor, calls it.
+/// Runs a tool to completion, or for `timeout` seconds. Blocks the calling thread, which
+/// is why only `NotificationCenterReset.run`, off the main actor, calls it. A tool that
+/// hangs is ended, so Clear all cannot wait forever for `launchctl`; its status is then
+/// `ProcessRunner.timedOut`.
 enum ProcessRunner {
-    static func run(_ path: String, _ arguments: [String]) -> (status: Int32, output: String) {
+    static let timedOut: Int32 = -2
+
+    static func run(_ path: String, _ arguments: [String], timeout: TimeInterval = 10) -> (status: Int32, output: String) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: path)
         process.arguments = arguments
@@ -174,10 +178,30 @@ enum ProcessRunner {
         } catch {
             return (-1, "")
         }
+        let timeoutFlag = TimeoutFlag()
+        let running = process
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout) {
+            guard running.isRunning else { return }
+            timeoutFlag.set()
+            running.terminate()
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) {
+                if running.isRunning { kill(running.processIdentifier, SIGKILL) }
+            }
+        }
         // Read before waiting: a tool that fills the pipe would otherwise wait for a
         // reader that is itself waiting for the tool.
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
-        return (process.terminationStatus, String(decoding: data, as: UTF8.self))
+        let status = timeoutFlag.isSet ? timedOut : process.terminationStatus
+        return (status, String(decoding: data, as: UTF8.self))
     }
+}
+
+private final class TimeoutFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+
+    var isSet: Bool { lock.withLock { value } }
+
+    func set() { lock.withLock { value = true } }
 }

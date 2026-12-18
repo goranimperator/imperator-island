@@ -121,8 +121,8 @@ private struct BannerHeadline: View {
 /// What VoiceOver says for a banner or a row: who sent it, the headline, the text and how
 /// old it is, in one phrase.
 private extension IslandModel.Item {
-    func spokenLabel(text: String) -> String {
-        [appName, headline == appName ? "" : headline, text, RelativeAge.label(from: notification.deliveredAt)]
+    var spokenLabel: String {
+        [appName, headline == appName ? "" : headline, detail, RelativeAge.label(from: notification.deliveredAt)]
             .filter { !$0.isEmpty }
             .joined(separator: ", ")
     }
@@ -186,7 +186,7 @@ struct IslandContent: View {
                 CollapsedPill(item: item)
                     .transition(.identity)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Text(verbatim: item.spokenLabel(text: item.detail)))
+                    .accessibilityLabel(Text(verbatim: item.spokenLabel))
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAction { model.open() }
                     .accessibilityAction(named: Text("Show the list")) { model.expand() }
@@ -256,7 +256,7 @@ struct QueueList: View {
         let buttonTop = layout.height + IslandMetrics.topMargin - IslandLayout.clearAllBand
         return ScrollView(.vertical, showsIndicators: false) {
             VStack(spacing: IslandLayout.rowSpacing) {
-                ForEach(Array(entries.enumerated()), id: \.element.id) { index, row in
+                ForEach(entries, id: \.id) { row in
                     QueueRow(item: row) {
                         model.openRow(row)
                     }
@@ -264,7 +264,7 @@ struct QueueList: View {
                         buttonTop: buttonTop,
                         scrolls: layout.scrolls
                     ))
-                    .modifier(UnfoldRow(folded: index > 0 && !unfolded))
+                    .modifier(UnfoldRow(folded: row.id != entries.first?.id && !unfolded))
                     .transition(
                         reduceMotion ? AnyTransition.opacity : AnyTransition.asymmetric(
                             insertion: AnyTransition.move(edge: .top).combined(with: .opacity),
@@ -444,7 +444,7 @@ private struct QueueRow: View {
             .contentShape(RoundedRectangle(cornerRadius: IslandLayout.rowCorner, style: .continuous))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text(verbatim: item.spokenLabel(text: item.detail)))
+        .accessibilityLabel(Text(verbatim: item.spokenLabel))
     }
 }
 
@@ -460,6 +460,13 @@ struct BannerGlass: ViewModifier {
 
     private var background: IslandBackground { .resolve(storedBackground) }
 
+    /// The lit rim: built once, not for every row on every pass.
+    private static let rim = LinearGradient(
+        colors: [Color.white.opacity(0.38), Color.white.opacity(0.06), Color.white.opacity(0.16)],
+        startPoint: .top,
+        endPoint: .bottom
+    )
+
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         let glass: Glass = switch background {
@@ -471,14 +478,7 @@ struct BannerGlass: ViewModifier {
             .background { shape.fill(Color.black.opacity(background.fillOpacity)) }
             .glassEffect(glass, in: shape)
             .overlay {
-                shape.strokeBorder(
-                    LinearGradient(
-                        colors: [Color.white.opacity(0.38), Color.white.opacity(0.06), Color.white.opacity(0.16)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: 0.75
-                )
+                shape.strokeBorder(Self.rim, lineWidth: 0.75)
                 .allowsHitTesting(false)
             }
     }

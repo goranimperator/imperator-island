@@ -5,7 +5,7 @@ import Foundation
 /// written. Two equal signatures mean that nothing was written in between. Costs one `stat`
 /// per file.
 public struct StoreSignature: Equatable, Sendable {
-    private struct File: Equatable, Sendable {
+    struct File: Equatable, Sendable {
         let inode: UInt64
         let size: Int64
         let seconds: Int
@@ -21,7 +21,9 @@ public struct StoreSignature: Equatable, Sendable {
         }
     }
 
-    private let database: File
+    /// The database file alone. The log changes with every write, the database only when
+    /// the daemon folds the log into it, so this is what says a kept copy is still good.
+    let database: File
     /// New rows are written here first, so this is the part that changes.
     private let log: File?
 

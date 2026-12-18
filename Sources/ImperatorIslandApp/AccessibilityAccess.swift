@@ -36,7 +36,6 @@ final class AccessibilityAccess {
     func request() {
         // The value of `kAXTrustedCheckOptionPrompt`, a global that Swift 6 does not let in.
         _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
-        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") else { return }
-        NSWorkspace.shared.open(url)
+        SystemSettings.open(.accessibility)
     }
 }

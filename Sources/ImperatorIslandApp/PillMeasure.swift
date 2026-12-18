@@ -1,3 +1,4 @@
+#if PROBES
 import AppKit
 import IslandCore
 import SwiftUI
@@ -35,3 +36,4 @@ enum PillMeasure {
         exit(0)
     }
 }
+#endif

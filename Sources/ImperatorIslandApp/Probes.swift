@@ -1,0 +1,172 @@
+#if PROBES
+import AppKit
+import Foundation
+import IslandCore
+import os
+
+/// Developer runs that drive the island without a mouse and exit. They exist only in a
+/// build made with `make bundle PROBES=1`: a normal build has none of this code, because
+/// a flag such as `--probe-clear` would borrow the app's access for any program that can
+/// start it. Each probe names its flag; none of them runs in a normal launch.
+extension AppDelegate {
+
+    /// Developer runs that drive the island without a mouse and exit. Each one names its
+    /// flag; none of them runs in a normal launch.
+    func runProbes(model: IslandModel) {
+        let arguments = CommandLine.arguments
+        if arguments.contains("--probe-overlap") {
+            openSettings()
+            model.present(
+                probeNotification(title: "Overlap probe", body: "Settings window is open behind this pill"),
+                appName: "Mail"
+            )
+            exitAfter(seconds: 14)
+        }
+        if arguments.contains("--probe-list") {
+            // Lets the reader ingest whatever is really in the store, then opens the list
+            // without a click, so the capsules and the height limit can be photographed.
+            Task { @MainActor in
+                // The queue shows one pill at a time, so the list must be opened while an
+                // item is up: expand on the first tick that finds one.
+                for _ in 0..<150 {
+                    if self.model?.phase == .collapsed, self.model?.item != nil {
+                        self.logger.info("probe list: rows \(self.model?.rows.count ?? -1, privacy: .public)")
+                        self.model?.expand()
+                        break
+                    }
+                    try? await Task.sleep(for: .milliseconds(200))
+                }
+                try? await Task.sleep(for: .seconds(14))
+                exit(0)
+            }
+        }
+        if arguments.contains("--probe-clear") {
+            // Clears the real Notification Center. Nothing asks first, here or in the app;
+            // the flag is the decision. The answer is logged rather than drawn in a button.
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(12))
+                self.logger.info("probe clear: rows \(self.model?.rows.count ?? -1, privacy: .public)")
+                self.clearAll()
+                try? await Task.sleep(for: .seconds(10))
+                exit(0)
+            }
+        }
+        if arguments.contains("--probe-rows") {
+            model.present(
+                probeNotification(
+                    title: "Bounce finished",
+                    subtitle: "Bounce",
+                    body: "Song: Imperator Theme. Bounce to ~/Music/imperator-theme-bounce-final.wav"
+                ),
+                appName: "Mail"
+            )
+            model.present(
+                probeNotification(bundleIdentifier: "com.apple.Safari", title: "Build finished", body: "Twelve tests passed"),
+                appName: "Safari"
+            )
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1.2))
+                self.model?.expand()
+                try? await Task.sleep(for: .seconds(8))
+                exit(0)
+            }
+        }
+        if arguments.contains("--samples") {
+            // Twenty made-up notifications with real app icons, in memory only: nothing is
+            // written to the store. They sit beside whatever the reader finds, and Clear all
+            // removes them from the list as it does the real ones, and clears the real store.
+            for item in GalleryWindow.items(id: { _ in syntheticID() }).reversed() {
+                model.present(item.notification, appName: item.appName)
+            }
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1))
+                self.model?.expand()
+            }
+        }
+        if arguments.contains("--gallery") {
+            GalleryWindow.show()
+        }
+        if arguments.contains("--settings") {
+            openSettings()
+        }
+        if arguments.contains("--probe-morph") {
+            runMorphProbe()
+        }
+        if let flag = arguments.firstIndex(of: "--probe-press"), arguments.count > flag + 3 {
+            // Presses one real notification: sender, the sender's name, and the id of the row.
+            // It takes the same way as a click, so the test app's notifications can be used.
+            NotificationOpener.open(
+                IslandNotification(
+                    id: syntheticID(), bundleIdentifier: arguments[flag + 1], title: "Probe", subtitle: "", body: "",
+                    deliveredAt: .now, centerID: UUID(uuidString: arguments[flag + 3])
+                ),
+                appName: arguments[flag + 2]
+            )
+            exitAfter(seconds: 4)
+        }
+        if arguments.contains("--probe-store") {
+            let rows: String
+            switch NotificationDatabase.resolve() {
+            case .found(let store):
+                rows = (try? store.withSnapshot { snapshot in
+                    let schema = try snapshot.schemaSummary().map { "\($0.table)=\($0.rows)" }.joined(separator: " ")
+                    return "\(store.databaseURL.path) count \(try snapshot.recordCount()) newest \(try snapshot.maxRecordID()) tables [\(schema)]"
+                }) ?? "\(store.databaseURL.path) unreadable"
+            case .permissionDenied(let path):
+                rows = "permission denied at \(path)"
+            case .missing:
+                rows = "missing"
+            }
+            logger.info("probe store: \(rows, privacy: .public)")
+            exit(0)
+        }
+    }
+
+    func exitAfter(seconds: Double) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(seconds))
+            exit(0)
+        }
+    }
+
+    /// Drives the morph without a mouse and prints the window size every 20 ms, so the
+    /// union frame and the 0.30 s snap can be read from a terminal. Same path as a
+    /// double click: `expand` and `collapse` are what the click calls.
+    func runMorphProbe() {
+        model?.present(probeNotification(title: "Morph probe", body: "First row"), appName: "Mail")
+
+        Task { @MainActor in
+            let start = Date.now
+            let log: @MainActor (String) -> Void = { label in
+                let t = Date.now.timeIntervalSince(start)
+                let geo = self.island?.probeGeometry
+                let frame = geo?.frame ?? .zero
+                let hosting = geo?.hosting ?? .zero
+                let islandLeft = frame.minX + (frame.width - (geo?.contentWidth ?? 0)) / 2
+                print(
+                    String(
+                        format: "%@ t=%.3f win x=%.1f w=%.0f top=%.0f hosting x=%.1f w=%.0f content=%.0f island left=%.1f right=%.1f mid=%.1f",
+                        label, t, frame.minX, frame.width, frame.maxY, hosting.minX, hosting.width, geo?.contentWidth ?? 0,
+                        islandLeft, islandLeft + (geo?.contentWidth ?? 0), islandLeft + (geo?.contentWidth ?? 0) / 2
+                    )
+                )
+            }
+            // Long holds: a screenshot takes about a tenth of a second, so the pill and
+            // the list each stay up long enough to be caught mid movement.
+            try? await Task.sleep(for: .milliseconds(2500))
+            log("before expand")
+            self.model?.expand()
+            for _ in 0..<125 {
+                try? await Task.sleep(for: .milliseconds(20))
+                log("expanding")
+            }
+            self.model?.collapse()
+            for _ in 0..<75 {
+                try? await Task.sleep(for: .milliseconds(20))
+                log("collapsing")
+            }
+            exit(0)
+        }
+    }
+}
+#endif

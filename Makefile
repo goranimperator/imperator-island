@@ -23,7 +23,12 @@ SDK_STAMP    = -Xlinker -platform_version -Xlinker macos -Xlinker $(MIN_MACOS) -
 # real certificate the requirement names the certificate, so the grant survives.
 # Override on the command line when the identity has another name:
 #   make bundle SIGN_IDENTITY="Apple Development: ..."
+# `SIGN_IDENTITY=-` signs ad hoc, for a build that only has to run: the Full Disk Access
+# grant then has to be given again after every rebuild.
 SIGN_IDENTITY ?= Imperator Dev
+# `make bundle PROBES=1` compiles in the developer probe flags (--probe-*, --samples,
+# --gallery, --settings). A release never has them: see Sources/ImperatorIslandApp/Probes.swift.
+PROBE_FLAGS = $(if $(PROBES),-Xswiftc -DPROBES)
 # The hardened runtime keeps other programs from loading their code into this one, which
 # would then read everything that Full Disk Access opens.
 CODESIGN      = codesign --force --options runtime --sign "$(SIGN_IDENTITY)"
@@ -39,13 +44,17 @@ Grant Full Disk Access to the app once, then relaunch it.
 .PHONY: build test bundle run desktop install uninstall clean identity-check check-version dist release
 
 build:
-	swift build
+	swift build $(PROBE_FLAGS)
 
 test:
 	swift test
 
 identity-check:
-	@security find-identity -v -p codesigning | grep -qF "$(SIGN_IDENTITY)" || { \
+	@if [ "$(SIGN_IDENTITY)" = "-" ]; then \
+		echo "warning: ad hoc signing. macOS drops the Full Disk Access grant on every rebuild."; \
+		exit 0; \
+	fi; \
+	security find-identity -v -p codesigning | grep -qF "$(SIGN_IDENTITY)" || { \
 		echo "error: no code signing identity named '$(SIGN_IDENTITY)'"; \
 		echo "Available:"; \
 		security find-identity -v -p codesigning | sed 's/^/  /'; \
@@ -53,7 +62,7 @@ identity-check:
 	}
 
 bundle: identity-check
-	swift build -c release $(SDK_STAMP)
+	swift build -c release $(SDK_STAMP) $(PROBE_FLAGS)
 	rm -rf $(APP)
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
 	cp "$$(swift build -c release --show-bin-path)/$(BINARY_NAME)" $(APP)/Contents/MacOS/$(BINARY_NAME)

@@ -31,8 +31,15 @@ public enum NotificationCenterRows {
 
     /// The id of the record, which is also the id of the row.
     public static func id(inPlist data: Data) -> UUID? {
-        guard let record = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-              let bytes = record["uuid"] as? Data, bytes.count == 16 else { return nil }
+        guard let record = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else {
+            return nil
+        }
+        return id(inRecord: record)
+    }
+
+    /// The same, for a row that is already decoded.
+    public static func id(inRecord record: [String: Any]) -> UUID? {
+        guard let bytes = record["uuid"] as? Data, bytes.count == 16 else { return nil }
         return bytes.withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)) }
     }
 

@@ -33,6 +33,7 @@ final class UpdateChecker: NSObject {
         case upToDate
         case noRelease
         case failed
+        case rateLimited
         case available(Release)
     }
 
@@ -44,9 +45,7 @@ final class UpdateChecker: NSObject {
         return nil
     }
 
-    // The three lines to change per app. `repoSlug` is the name GitHub uses, which can
-    // differ from the local directory: check it with
-    // `gh api repos/goranimperator/<slug> --jq .full_name`.
+    /// The repository the check asks about, as GitHub names it.
     private static let repoSlug = "goranimperator/imperator-island"
     private static let appName = AppIdentity.name
     private static let userAgentName = "Imperator-Island"
@@ -102,11 +101,17 @@ final class UpdateChecker: NSObject {
             let (data, response) = try await URLSession.shared.data(for: request)
             let code = (response as? HTTPURLResponse)?.statusCode
             guard code == 200 else {
-                if code == 404 {
+                switch code {
+                case 404:
                     // A real answer, not a failure: it counts toward the daily interval.
                     UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.lastCheckKey)
                     status = .noRelease
-                } else {
+                case 403, 429:
+                    // GitHub is limiting this address. Asking again within the hour only
+                    // makes it worse, so this counts toward the daily interval too.
+                    UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.lastCheckKey)
+                    status = .rateLimited
+                default:
                     status = .failed
                 }
                 return
@@ -116,7 +121,11 @@ final class UpdateChecker: NSObject {
             // retried on the next hourly tick.
             UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.lastCheckKey)
 
-            let version = latest.tagName.hasPrefix("v") ? String(latest.tagName.dropFirst()) : latest.tagName
+            guard let version = ReleaseLink.version(fromTag: latest.tagName),
+                  ReleaseLink.isReleasePage(latest.htmlURL, repo: Self.repoSlug) else {
+                status = .failed
+                return
+            }
             guard ReleaseVersion.isNewer(version, than: Self.currentVersion) else {
                 status = .upToDate
                 return
@@ -129,10 +138,10 @@ final class UpdateChecker: NSObject {
         }
     }
 
-    /// Opens a release page, and only a GitHub page over HTTPS: the link comes from a
-    /// network response, and nothing else should be opened from it.
+    /// Opens a release page of this repo, and nothing else: the link comes from a network
+    /// response, or from a notification's user info.
     static func open(_ url: URL) {
-        guard url.scheme == "https", url.host == "github.com" else { return }
+        guard ReleaseLink.isReleasePage(url, repo: repoSlug) else { return }
         NSWorkspace.shared.open(url)
     }
 
@@ -235,7 +244,8 @@ struct UpdateRows: View {
         case .checking: return "Checking\u{2026}"
         case .upToDate: return "Up to date, version \(current)"
         case .noRelease: return "No release published yet, version \(current)"
-        case .failed: return "Could not reach GitHub"
+        case .failed: return "Could not check for updates"
+        case .rateLimited: return "GitHub is limiting requests, try again later"
         case .available(let release): return "Version \(release.version) is available"
         }
     }

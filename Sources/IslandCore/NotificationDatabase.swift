@@ -61,6 +61,12 @@ public struct NotificationDatabase: Sendable {
     public let databaseURL: URL
     /// How one store file is read. A test replaces it to let the daemon write halfway.
     private let readFile: @Sendable (URL) throws -> Data
+    /// The last copy of `db` that was read whole, so a read after a write to the log only
+    /// has to read the log.
+    private let imageCache = StoreImageCache()
+
+    /// How many whole copies of `db` were read from disk and kept. For tests.
+    var databaseReads: Int { imageCache.reads }
 
     public init(databaseURL: URL) {
         self.init(databaseURL: databaseURL) { try Data(contentsOf: $0) }
@@ -121,7 +127,7 @@ public struct NotificationDatabase: Sendable {
         /// Everything newer than `recordID`, oldest first. The cursor is the primary
         /// key and not the timestamp: several notifications can share a delivery
         /// second, and a timestamp cursor would drop all but one of them.
-        public func page(after recordID: Int64, limit: Int = 200) throws -> Page {
+        public func page(after recordID: Int64, limit: Int = PageBacklog.limit) throws -> Page {
             let statement = try prepare("""
                 SELECT r.rec_id, r.data, r.delivered_date, a.identifier, \(presentedColumn)
                 FROM record r LEFT JOIN app a ON a.app_id = r.app_id
@@ -169,7 +175,7 @@ public struct NotificationDatabase: Sendable {
         public func notifications(
             deliveredAfter date: Date,
             atOrBelow recordID: Int64 = .max,
-            limit: Int = 200
+            limit: Int = PageBacklog.limit
         ) throws -> [IslandNotification] {
             let statement = try prepare("""
                 SELECT r.rec_id, r.data, r.delivered_date, a.identifier, \(presentedColumn)
@@ -367,10 +373,6 @@ public struct NotificationDatabase: Sendable {
         try withSnapshot { try $0.notifications(deliveredAfter: date, limit: limit) }
     }
 
-    public func recordHealth(limit: Int = 20) throws -> Health {
-        try withSnapshot { try $0.health(limit: limit) }
-    }
-
     public func missingRecordIDs(from ids: [Int64]) throws -> Set<Int64> {
         guard !ids.isEmpty else { return [] }
         return try withSnapshot { try $0.missingRecordIDs(from: ids) }
@@ -504,9 +506,13 @@ public struct NotificationDatabase: Sendable {
             return (nil, recordID, presented)
         }
         let data = Data(bytes: blob, count: Int(blobCount))
-        guard let payload = NotificationPayload.parse(plist: data) else {
+        // One decode for the three questions asked of the row.
+        guard !data.isEmpty,
+              let value = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil),
+              let payload = NotificationPayload.parse(value: value) else {
             return (nil, recordID, presented)
         }
+        let record = value as? [String: Any] ?? [:]
         let delivered = sqlite3_column_double(statement, 2)
         let deliveredAt = delivered > 0
             ? Date(timeIntervalSinceReferenceDate: delivered)
@@ -519,8 +525,8 @@ public struct NotificationDatabase: Sendable {
             subtitle: payload.subtitle ?? "",
             body: String((payload.body ?? "").prefix(4000)),
             deliveredAt: deliveredAt,
-            link: NotificationLink.find(inPlist: data, bundleIdentifier: identifier),
-            centerID: NotificationCenterRows.id(inPlist: data)
+            link: NotificationLink.find(inRecord: record, bundleIdentifier: identifier),
+            centerID: NotificationCenterRows.id(inRecord: record)
         )
         return (notification.isEmpty ? nil : notification, recordID, presented)
     }
@@ -564,16 +570,21 @@ public struct NotificationDatabase: Sendable {
         do {
             for _ in 0..<Self.copyAttempts {
                 let before = StoreSignature(of: databaseURL)
+                let kept = before.flatMap { imageCache.image(for: $0.database) }
                 let copied = Result {
-                    let database = try readFile(databaseURL)
+                    let database = try kept ?? readFile(databaseURL)
                     let hasLog = FileManager.default.fileExists(atPath: log.path)
                     return (database, hasLog ? try readFile(log) : Data())
                 }
                 if before == StoreSignature(of: databaseURL) {
                     let (database, frames) = try copied.get()
+                    // Kept only after the files held still, so the copy is one that was
+                    // whole at that signature.
+                    if kept == nil, let before { imageCache.keep(database, for: before.database) }
                     return WriteAheadLog.apply(frames, to: database)
                 }
             }
+            imageCache.drop()
             throw AccessError.unreadable("the store was written to during every copy")
         } catch {
             throw error as? AccessError ?? Self.mapCopyError(error)

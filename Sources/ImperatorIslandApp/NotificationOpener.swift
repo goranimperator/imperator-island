@@ -35,10 +35,10 @@ enum NotificationOpener {
         do {
             // Named, so a link in a row can never reach another app than its sender.
             _ = try await NSWorkspace.shared.open([link], withApplicationAt: app, configuration: activating)
-            logger.notice("opened \(sender, privacy: .public) at the notification, by link")
+            logger.notice("opened \(sender, privacy: .private) at the notification, by link")
             return true
         } catch {
-            logger.error("link failed for \(sender, privacy: .public): \(error.localizedDescription, privacy: .private)")
+            logger.error("link failed for \(sender, privacy: .private): \(error.localizedDescription, privacy: .private)")
             return false
         }
     }
@@ -47,33 +47,33 @@ enum NotificationOpener {
         let sender = notification.bundleIdentifier
         guard let id = notification.centerID else { return false }
         guard NotificationCenterPress.isAllowed else {
-            logger.notice("no exact click for \(sender, privacy: .public): Accessibility is off")
+            logger.notice("no exact click for \(sender, privacy: .private): Accessibility is off")
             return false
         }
         let right = NSScreen.screens.map(\.frame.maxX).max() ?? 0
         switch await NotificationCenterPress.press(id, appName: appName, away: CGPoint(x: right + 200, y: 0)) {
         case .pressed:
-            logger.notice("opened \(sender, privacy: .public) at the notification, by Notification Center")
+            logger.notice("opened \(sender, privacy: .private) at the notification, by Notification Center")
             return true
         case .missing:
-            logger.notice("no exact click for \(sender, privacy: .public): not in Notification Center")
+            logger.notice("no exact click for \(sender, privacy: .private): not in Notification Center")
             return false
         case .unavailable(let reason):
-            logger.error("no exact click for \(sender, privacy: .public): \(reason, privacy: .public)")
+            logger.error("no exact click for \(sender, privacy: .private): \(reason, privacy: .public)")
             return false
         }
     }
 
     private static func raise(_ sender: String) async {
         guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: sender) else {
-            logger.notice("no app found for \(sender, privacy: .public)")
+            logger.notice("no app found for \(sender, privacy: .private)")
             return
         }
         do {
             _ = try await NSWorkspace.shared.openApplication(at: app, configuration: activating)
-            logger.notice("opened \(sender, privacy: .public)")
+            logger.notice("opened \(sender, privacy: .private)")
         } catch {
-            logger.error("open failed for \(sender, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            logger.error("open failed for \(sender, privacy: .private): \(error.localizedDescription, privacy: .public)")
         }
     }
 

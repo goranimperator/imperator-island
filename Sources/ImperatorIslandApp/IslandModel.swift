@@ -94,7 +94,8 @@ final class IslandModel {
     /// The height of the list and whether it scrolls: the rows with their gaps, the gap
     /// above Clear all and the button's band, up to the cap.
     var listLayout: (height: CGFloat, scrolls: Bool) {
-        let count = rows.count
+        // The count alone: `rows` would build an array just to be counted.
+        let count = queued.count + (item == nil ? 0 : 1)
         guard count > 0 else {
             // One row, and the button again when a clear failed: it is the way to try again.
             let height = clearFailure == nil ? IslandLayout.queueRowHeight : IslandLayout.maxListHeight(visibleRows: 1)

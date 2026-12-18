@@ -1,3 +1,4 @@
+#if PROBES
 import AppKit
 import IslandCore
 import SwiftUI
@@ -103,3 +104,4 @@ enum GalleryWindow {
         window = panel
     }
 }
+#endif

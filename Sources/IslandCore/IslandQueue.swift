@@ -54,7 +54,8 @@ public struct IslandQueue: Sendable {
     }
 
     /// A day of notifications is not a list.
-    public static let historyLimit = 20
+    /// The list keeps as many shown entries as it keeps waiting ones.
+    public static let historyLimit = QueueLimits.maxRows
 
     public private(set) var phase: Phase = .hidden
     public private(set) var current: Entry?
