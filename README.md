@@ -77,7 +77,7 @@ One page, no tabs.
 
 - Keep on screen in seconds: 1, 2, 3, 4 or 5.
 - Max notifications in list: 4, 6, 8, 10 or 12 (default 8). A change applies the next time the list opens.
-- Background: Glass (default), Frost or Dark frost, the same three choices as the folder panel in Imperator Dock Folders. Glass is clear Liquid Glass, tinted darker as the Liquid Glass slider in System Settings, Appearance moves toward Tinted. Frost is frosted glass, and Dark frost is frosted glass over a dark fill. It applies to the banner, the rows and Clear all at once.
+- Background: Glass (default), Dark glass, Frost or Dark frost. Glass is clear Liquid Glass, tinted darker as the Liquid Glass slider in System Settings, Appearance moves toward Tinted. Dark glass is the same clear glass with a thin black fill under it and does not follow the slider. Frost is frosted glass, and Dark frost is frosted glass over a darker fill. Glass, Frost and Dark frost are the three choices of the folder panel in Imperator Dock Folders. It applies to the banner, the rows and Clear all at once.
 - Open at Login.
 - Updates: a daily check of the latest GitHub release, Check Now, and a Download link. The one request sends only the app name and version.
 - Access: the state of Full Disk Access and Accessibility. While one is off, Settings shows how to switch it on, with a button to it.

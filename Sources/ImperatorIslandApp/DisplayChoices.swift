@@ -32,9 +32,10 @@ struct DisplayChoices: View {
             ChoiceButtons(
                 title: "Background",
                 choices: IslandBackground.allCases.map { (id: $0.rawValue, title: $0.title) },
-                selection: $background
+                selection: $background,
+                columns: 2
             )
-            note("Glass follows the Liquid Glass setting in Appearance. Dark frost adds a dark fill.")
+            note("\"Glass\" follows the Liquid Glass setting in Appearance. The dark choices add a dark fill.")
         }
     }
 

@@ -462,9 +462,11 @@ struct BannerGlass: ViewModifier {
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        let glass: Glass = background == .glass
-            ? .clear.tint(Color.black.opacity(IslandBackground.glassTint(systemAmount: systemGlassAmount)))
-            : .regular
+        let glass: Glass = switch background {
+        case .glass: .clear.tint(Color.black.opacity(IslandBackground.glassTint(systemAmount: systemGlassAmount)))
+        case .darkGlass: .clear
+        case .frost, .darkFrost: .regular
+        }
         content
             .background { shape.fill(Color.black.opacity(background.fillOpacity)) }
             .glassEffect(glass, in: shape)

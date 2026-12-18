@@ -6,6 +6,9 @@ public enum IslandBackground: String, CaseIterable, Identifiable, Sendable {
     /// Clear Liquid Glass, tinted darker as the Liquid Glass slider in System Settings,
     /// Appearance moves toward Tinted.
     case glass
+    /// The same clear glass, with a thin black fill under it instead of the tint, so
+    /// nothing is frosted or blurred and the text still has something dark behind it.
+    case darkGlass
     /// Frosted glass: `.regular`, which always frosts what is behind it.
     case frost
     /// Frosted glass over a dark fill.
@@ -19,6 +22,7 @@ public enum IslandBackground: String, CaseIterable, Identifiable, Sendable {
     public var title: String {
         switch self {
         case .glass: "Glass"
+        case .darkGlass: "Dark glass"
         case .frost: "Frost"
         case .darkFrost: "Dark frost"
         }
@@ -29,9 +33,18 @@ public enum IslandBackground: String, CaseIterable, Identifiable, Sendable {
         IslandBackground(rawValue: raw) ?? .default
     }
 
-    /// How black the fill behind the glass is. Only Dark frost has one.
+    /// How black the fill behind the glass is. Only the two dark choices have one.
     public var fillOpacity: Double {
-        self == .darkFrost ? 0.5 : 0
+        switch self {
+        case .darkFrost: 0.5
+        case .darkGlass: 0.25
+        case .glass, .frost: 0
+        }
+    }
+
+    /// Clear glass, which never frosts, as against `.regular`, which always does.
+    public var isClear: Bool {
+        self == .glass || self == .darkGlass
     }
 
     /// The system's Liquid Glass slider, `NSGlassTintAmount` in the global domain, is 0 at
