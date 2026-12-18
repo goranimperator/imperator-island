@@ -11,6 +11,11 @@ struct MenuPanelView: View {
         VStack(spacing: 0) {
             header
             Divider()
+            DisplayChoices(showsNotes: false)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .tint(AppColors.brand)
+            Divider()
             footer
         }
         .frame(width: MenuPanelMetrics.width)

@@ -11,8 +11,6 @@ struct SettingsView: View {
     }
 
     let app: AppDelegate
-    @Bindable private var settings = AppSettings.shared
-    @AppStorage(IslandBackground.storageKey) private var background = IslandBackground.default.rawValue
     @State private var contentHeight: CGFloat = 0
     private let accessibility = AccessibilityAccess.shared
 
@@ -35,26 +33,7 @@ struct SettingsView: View {
     private var general: some View {
         VStack(alignment: .leading, spacing: 18) {
             section("Display") {
-                ChoiceButtons(
-                    title: "Keep on screen",
-                    choices: AppSettings.allowedSeconds.map { (id: $0, title: "\($0)s") },
-                    selection: $settings.displaySeconds
-                )
-                note("Seconds before the banner collapses. An open list stays open.")
-
-                ChoiceButtons(
-                    title: "Max pills",
-                    choices: IslandLayout.visibleRowChoices.map { (id: $0, title: "\($0)") },
-                    selection: $settings.visibleRows
-                )
-                note("Pills shown at once. With more, the list scrolls.")
-
-                ChoiceButtons(
-                    title: "Background",
-                    choices: IslandBackground.allCases.map { (id: $0.rawValue, title: $0.title) },
-                    selection: $background
-                )
-                note("Glass follows the Liquid Glass setting in Appearance. Dark frost adds a dark fill.")
+                DisplayChoices()
 
                 HStack {
                     LaunchAtLoginToggle()
