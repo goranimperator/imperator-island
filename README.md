@@ -19,7 +19,7 @@ Download the zip from Releases, unpack it and move `Imperator Island.app` to `/A
 
 ## Use
 
-The banner appears by itself. Click it to open the sender, double click it for the list. Scroll down over the menu bar to open the list; scroll up to close it. Click the icon for the menu. The menu has Keep on screen in seconds, Max notifications in list and Background, the same choices as in Settings, then Open at Login, Settings, About and Quit.
+The banner appears by itself. Click it to open the sender, double click it for the list. Scroll down over the menu bar to open the list; scroll up to close it. Click the icon for the menu. The menu has Background, the same choice as in Settings, then Open at Login, Settings, About and Quit.
 
 ## What it does
 
