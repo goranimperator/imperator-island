@@ -80,7 +80,7 @@ One page, no tabs.
 - Background: Glass (default), Frost or Dark frost, the same three choices as the folder panel in Imperator Dock Folders. Glass is clear Liquid Glass, tinted darker as the Liquid Glass slider in System Settings, Appearance moves toward Tinted. Frost is frosted glass, and Dark frost is frosted glass over a dark fill. It applies to the banner, the rows and Clear all at once.
 - Open at Login.
 - Updates: a daily check of the latest GitHub release, Check Now, and a Download link. The one request sends only the app name and version.
-- Access: the state of Full Disk Access and Accessibility, with a button to each, and Check again.
+- Access: the state of Full Disk Access and Accessibility. While one is off, Settings shows how to switch it on, with a button to it.
 - Native banners: a button to the Notifications pane.
 - Test notification.
 
@@ -114,6 +114,8 @@ make bundle SIGN_IDENTITY="Apple Development: your name (TEAMID)"
 `make desktop` puts a fresh copy on the Desktop. `make install` installs into `/Applications`, quitting a running copy first, and `make uninstall` removes it. The installed path never changes between builds, which is what keeps the Full Disk Access grant working.
 
 Granting Full Disk Access, once: System Settings, Privacy & Security, Full Disk Access, `+`, choose `Imperator Island` in Applications (Shift Command G reaches `/Applications/Imperator Island.app`). On macOS 27.3, choose Bypass System Protections when the dialog asks, confirm each step and enter your password. macOS then quits the app, so open it again. A grant given before 27.3 stays.
+
+On macOS 27.3, Accessibility for the exact click is listed under Privacy & Security, System & App Protection Override. Add Imperator Island with `+`, choose Override System Protections, press OK on each line of the next dialog and then Allow.
 
 The toolchain is the newest of everything: macOS 27.3, Xcode 27.3, Swift 6.4.4, `swift-tools-version` 6.4, Swift 6 language mode and the approachable concurrency settings of a new Xcode 27 project in every target, `defaultIsolation(MainActor.self)` for the app target, Observation instead of Combine, Swift Testing instead of XCTest. The app runs on macOS 27.2 or later, and `make bundle` stamps it with the installed SDK, which decides how AppKit draws its controls. Check the stamp after a build:
 
