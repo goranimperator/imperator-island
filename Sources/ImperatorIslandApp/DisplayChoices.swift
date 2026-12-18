@@ -12,14 +12,14 @@ struct DisplayChoices: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ChoiceButtons(
-                title: "Keep on screen",
-                choices: AppSettings.allowedSeconds.map { (id: $0, title: "\($0)s") },
+                title: "Keep on screen in seconds",
+                choices: AppSettings.allowedSeconds.map { (id: $0, title: "\($0)") },
                 selection: $settings.displaySeconds
             )
             note("Seconds before the banner collapses. An open list stays open.")
 
             ChoiceButtons(
-                title: "Max pills",
+                title: "Max notifications in list",
                 choices: IslandLayout.visibleRowChoices.map { (id: $0, title: "\($0)") },
                 selection: $settings.visibleRows
             )

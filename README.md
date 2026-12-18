@@ -19,7 +19,7 @@ Download the zip from Releases, unpack it and move `Imperator Island.app` to `/A
 
 ## Use
 
-The banner appears by itself. Click it to open the sender, double click it for the list. Scroll down over the menu bar to open the list; scroll up to close it. Click the icon for the menu. The menu has Keep on screen, Max pills and Background, the same choices as in Settings, then Open at Login, Settings, About and Quit.
+The banner appears by itself. Click it to open the sender, double click it for the list. Scroll down over the menu bar to open the list; scroll up to close it. Click the icon for the menu. The menu has Keep on screen in seconds, Max notifications in list and Background, the same choices as in Settings, then Open at Login, Settings, About and Quit.
 
 ## What it does
 
@@ -59,7 +59,7 @@ The list shows what is queued and what the island has already shown. Each row is
 Every banner and row is real Liquid Glass, 356 points wide, in the background chosen in Settings. The rules for the glass are in the BrandBook, section 24. What is specific to this app:
 
 - The window's top edge is the menu bar's lower edge, and the list is cut there. The first row sits 11 points below it.
-- The list is as tall as the Max pills setting, or as its rows if they are fewer, and scrolls past that. Rows fade out in the 12 points above Clear all, which floats over the bottom of the list.
+- The list is as tall as the Max notifications in list setting, or as its rows if they are fewer, and scrolls past that. Rows fade out in the 12 points above Clear all, which floats over the bottom of the list.
 - The island answers two private AppKit questions (`_hasActiveAppearance`, `_hasActiveAppearanceIgnoringKeyFocus`) so its glass stays lit with another app in front. If a macOS update stops AppKit asking, the glass looks frosted and nothing else breaks.
 
 ## Clear all
@@ -75,8 +75,8 @@ The Clear all button in the list clears at once, with no question first, and it 
 
 One page, no tabs.
 
-- Keep on screen: 1, 2, 3, 4 or 5 seconds.
-- Max pills: 4, 6, 8, 10 or 12 (default 8). A change applies the next time the list opens.
+- Keep on screen in seconds: 1, 2, 3, 4 or 5.
+- Max notifications in list: 4, 6, 8, 10 or 12 (default 8). A change applies the next time the list opens.
 - Background: Glass (default), Frost or Dark frost, the same three choices as the folder panel in Imperator Dock Folders. Glass is clear Liquid Glass, tinted darker as the Liquid Glass slider in System Settings, Appearance moves toward Tinted. Frost is frosted glass, and Dark frost is frosted glass over a dark fill. It applies to the banner, the rows and Clear all at once.
 - Open at Login.
 - Updates: a daily check of the latest GitHub release, Check Now, and a Download link. The one request sends only the app name and version.

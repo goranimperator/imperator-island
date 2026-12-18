@@ -253,7 +253,9 @@ final class StatusItemController {
 
         var x = buttonFrame.midX - MenuPanelMetrics.width / 2
         x = min(max(x, visible.minX + MenuPanelMetrics.screenEdgeInset), visible.maxX - MenuPanelMetrics.width - MenuPanelMetrics.screenEdgeInset)
-        let y = visible.maxY - panel.frame.height - MenuPanelMetrics.gapBelowMenuBar
+        // From the status button's lower edge, as in the other Imperator menu bar apps, so
+        // the panel lands at the same height in all of them.
+        let y = buttonFrame.minY - MenuPanelMetrics.gapBelowMenuBar - panel.frame.height
         panel.setFrameOrigin(NSPoint(x: x, y: y))
     }
 
