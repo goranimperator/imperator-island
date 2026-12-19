@@ -55,6 +55,9 @@ enum IslandMotion {
     /// pill drops the last 10 pt as it appears and lifts the same 10 pt when it leaves.
     static let entryLift: CGFloat = 10
     static let reduceMotion = Animation.linear(duration: 0.12)
+    /// Where a swiped row comes to rest. A little bounce, which is the spring that the
+    /// rubber band pulls back with.
+    static let swipeSpring = Animation.spring(response: 0.34, dampingFraction: 0.78)
 
     /// The island's curve, or a short fade when the system asks for less motion. Every view
     /// that animates asks here, so the choice is made in one place.

@@ -130,6 +130,9 @@ final class IslandContentView: NSView {
     /// probe: the window being centred says nothing about the content being centred.
     var hostingFrame: NSRect { hosting.frame }
 
+    /// The view the list is drawn in, for turning an event position into a row.
+    var hostingView: NSView { hosting }
+
     #if PROBES
     /// The scale the island is being drawn at right now, mid animation included.
     var presentedScale: CGFloat {

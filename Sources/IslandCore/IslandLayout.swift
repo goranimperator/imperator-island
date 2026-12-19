@@ -64,6 +64,11 @@ public enum IslandLayout {
     public static let rowGap: CGFloat = bannerGap
     /// The gap between the headline and the text under it.
     public static let rowLineSpacing: CGFloat = 1
+    /// The Clear pill that a swipe left brings out beside a row, and the gap between them.
+    public static let rowClearWidth: CGFloat = 84
+    public static let rowSwipeGap: CGFloat = 6
+    /// How far a row has moved when its Clear pill sits open: the gap and the pill.
+    public static let rowSwipeReveal: CGFloat = rowClearWidth + rowSwipeGap
     /// Air under the list's last element, inside the window.
     public static let listBottomPadding: CGFloat = 12
 }

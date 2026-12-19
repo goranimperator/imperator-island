@@ -6,6 +6,8 @@ import os
 final class IslandPanel: EscapablePanel {
     var onScrollClose: (() -> Void)?
     var onScrollExpand: (() -> Void)?
+    /// Offered every scroll event first. True means a row swipe took it.
+    var onRowSwipe: ((NSEvent) -> Bool)?
 
     /// Without these two private answers the glass of a window in a background app is drawn
     /// flat and frosted. BrandBook section 24.2 has the why and the measurements. If a later
@@ -23,6 +25,7 @@ final class IslandPanel: EscapablePanel {
                 "panel got mouseDown \(Int(event.locationInWindow.x)),\(Int(event.locationInWindow.y)) ignoresMouse \(self.ignoresMouseEvents, privacy: .public)"
             )
         }
+        if event.type == .scrollWheel, onRowSwipe?(event) == true { return }
         super.sendEvent(event)
     }
 

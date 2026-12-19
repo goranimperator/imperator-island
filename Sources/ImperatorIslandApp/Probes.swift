@@ -72,10 +72,12 @@ extension AppDelegate {
             }
         }
         if arguments.contains("--samples") {
-            // Twenty made-up notifications with real app icons, in memory only: nothing is
+            // Twenty (or as many as the flag asks for) made-up notifications with real app icons, in memory only: nothing is
             // written to the store. They sit beside whatever the reader finds, and Clear all
             // removes them from the list as it does the real ones, and clears the real store.
-            for item in GalleryWindow.items(id: { _ in syntheticID() }).reversed() {
+            // A number after the flag loads that many: `--samples 10`.
+            let count = arguments.firstIndex(of: "--samples").flatMap { arguments.indices.contains($0 + 1) ? Int(arguments[$0 + 1]) : nil }
+            for item in GalleryWindow.items(id: { _ in syntheticID() }).prefix(count ?? .max).reversed() {
                 model.present(item.notification, appName: item.appName)
             }
             Task { @MainActor in
@@ -88,6 +90,23 @@ extension AppDelegate {
         }
         if arguments.contains("--settings") {
             openSettings()
+        }
+        if arguments.contains("--probe-clear-row") {
+            // Clears the second row the way a full swipe does, four seconds after the start,
+            // so the exit can be filmed with screenshots.
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(4))
+                guard let model = self.model, model.rows.count >= 2 else { return }
+                let id = model.rows[1].id
+                model.swipeBegan(id)
+                model.swipeMoved(id, by: IslandLayout.bannerWidth, at: 0.01)
+                model.swipeEnded(id)
+                print("CLEAR started")
+                fflush(stdout)
+            }
+        }
+        if arguments.contains("--probe-swipe") {
+            runSwipeProbe(live: arguments.contains("--probe-swipe-live"))
         }
         if arguments.contains("--probe-morph") {
             runMorphProbe()
@@ -165,6 +184,66 @@ extension AppDelegate {
                 try? await Task.sleep(for: .milliseconds(20))
                 log("collapsing")
             }
+            exit(0)
+        }
+    }
+
+    /// Opens the list over the made up notifications and holds four rows in four states for a
+    /// screenshot: closed, open, half way, and ready to clear. With `live`, it prints where
+    /// the rows are on the screen and every change of a row's reveal, so a script can swipe
+    /// them with real scroll events and read the answer.
+    func runSwipeProbe(live: Bool) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2.5))
+            guard let model = self.model else { return }
+            let rows = model.rows
+            guard rows.count >= 4 else { print("SWIPE too few rows \(rows.count)"); return }
+            let width = IslandLayout.bannerWidth
+            if live {
+                guard let island = self.island else { return }
+                let hosting = island.content.hostingView
+                let screenHeight = NSScreen.screens.first?.frame.height ?? 0
+                for (index, row) in rows.prefix(3).enumerated() {
+                    guard let frame = model.rowFrames[row.id] else { print("ROW \(index) no frame"); continue }
+                    let local = hosting.isFlipped ? CGPoint(x: frame.midX, y: frame.midY)
+                        : CGPoint(x: frame.midX, y: hosting.bounds.height - frame.midY)
+                    let screen = island.panel.convertPoint(toScreen: hosting.convert(local, to: nil))
+                    print("ROW \(index) \(Int(screen.x)) \(Int(screenHeight - screen.y)) \(Int(frame.width))")
+                }
+                fflush(stdout)
+                var last = [CGFloat](repeating: 0, count: 3)
+                var lastCount = -1
+                for _ in 0..<600 {
+                    try? await Task.sleep(for: .milliseconds(50))
+                    if model.rows.count != lastCount {
+                        lastCount = model.rows.count
+                        print("COUNT \(lastCount)")
+                        fflush(stdout)
+                    }
+                    for (index, row) in rows.prefix(3).enumerated() {
+                        let now = model.swipeState(for: row.id).reveal.rounded()
+                        if now != last[index] {
+                            last[index] = now
+                            print("REVEAL \(index) \(Int(now))")
+                            fflush(stdout)
+                        }
+                    }
+                }
+                exit(0)
+            }
+            let opened = model.swipeState(for: rows[1].id)
+            opened.begin()
+            opened.drag(by: IslandLayout.rowSwipeReveal, at: 0.1, rowWidth: width)
+            _ = opened.end(rowWidth: width)
+            let half = model.swipeState(for: rows[2].id)
+            half.begin()
+            half.drag(by: 45, at: 0.1, rowWidth: width)
+            let armed = model.swipeState(for: rows[3].id)
+            armed.begin()
+            armed.drag(by: 250, at: 0.1, rowWidth: width)
+            print("SWIPE states set")
+            fflush(stdout)
+            try? await Task.sleep(for: .seconds(40))
             exit(0)
         }
     }

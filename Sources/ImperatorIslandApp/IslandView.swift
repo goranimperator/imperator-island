@@ -245,6 +245,9 @@ struct QueueList: View {
         // The list reaches up to the bottom edge of the menu bar and is cut there. The first
         // row starts `topMargin` below the bar through padding inside the scroll content.
         .frame(height: layout.height + IslandMetrics.topMargin)
+        // The list gets shorter when a row goes, and Clear all rides its bottom edge: it
+        // glides up with the rows instead of jumping.
+        .animation(motion, value: entries.count)
         .padding(.horizontal, IslandLayout.listPadding)
         .padding(.bottom, IslandLayout.listBottomPadding)
         .onAppear {
@@ -257,7 +260,7 @@ struct QueueList: View {
         return ScrollView(.vertical, showsIndicators: false) {
             VStack(spacing: IslandLayout.rowSpacing) {
                 ForEach(entries, id: \.id) { row in
-                    QueueRow(item: row) {
+                    QueueRow(item: row, model: model) {
                         model.openRow(row)
                     }
                     .modifier(EdgeFadeRow(
@@ -268,7 +271,10 @@ struct QueueList: View {
                     .transition(
                         reduceMotion ? AnyTransition.opacity : AnyTransition.asymmetric(
                             insertion: AnyTransition.move(edge: .top).combined(with: .opacity),
-                            removal: AnyTransition.offset(y: -12).combined(with: .opacity)
+                            removal: AnyTransition.modifier(
+                                active: CollapseToTop(collapsed: true),
+                                identity: CollapseToTop(collapsed: false)
+                            )
                         )
                     )
                 }
@@ -319,6 +325,18 @@ private struct EmptyListIsland: View {
         .modifier(BannerGlass(radius: IslandLayout.rowCorner))
         .contentShape(RoundedRectangle(cornerRadius: IslandLayout.rowCorner, style: .continuous))
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// A row that is cleared shrinks into its own top edge while it fades, and the rows under it
+/// glide up into the space it leaves.
+private struct CollapseToTop: ViewModifier {
+    let collapsed: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(x: 1, y: collapsed ? 0.001 : 1, anchor: .top)
+            .opacity(collapsed ? 0 : 1)
     }
 }
 
@@ -420,12 +438,45 @@ private extension View {
 }
 
 /// A list row is always a headline and one line of text.
+///
+/// Swiped left, the row gets narrower from the right while its content slides left inside
+/// it, the corner radius stays, and a Clear pill grows beside it. Let go half way and the
+/// pill stays open; pull across the row and it clears. A swipe right closes it again.
 private struct QueueRow: View {
     let item: IslandModel.Item
+    let model: IslandModel
     let action: () -> Void
+    /// Where the last mouse drag had got to, so each step is the difference.
+    @State private var lastDragX: CGFloat = 0
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: IslandLayout.rowCorner, style: .continuous)
+    }
 
     var body: some View {
-        Button(action: action) {
+        let state = model.swipeState(for: item.id)
+        GeometryReader { proxy in
+            let full = proxy.size.width
+            let reveal = min(max(state.reveal, 0), full)
+            ZStack(alignment: .leading) {
+                face(state: state, full: full, reveal: reveal)
+                ClearPill(width: max(0, reveal - IslandLayout.rowSwipeGap)) {
+                    clear()
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            .frame(width: full, height: IslandLayout.queueRowHeight, alignment: .leading)
+        }
+        .frame(height: IslandLayout.queueRowHeight)
+        .animation(state.isDragging ? nil : IslandMotion.swipeSpring, value: state.reveal)
+        .simultaneousGesture(mouseSwipe(state: state))
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.rowFrames[item.id] = $0 }
+    }
+
+    /// The row as it narrows: laid out at its full width and moved left by the reveal, inside
+    /// a frame that is only as wide as what is left, cut to the same rounded shape.
+    private func face(state: RowSwipeState, full: CGFloat, reveal: CGFloat) -> some View {
+        Button(action: { tap(state: state) }) {
             HStack(spacing: IslandLayout.rowGap) {
                 AppGlyph(bundleIdentifier: item.notification.bundleIdentifier, size: IslandLayout.rowIconSize)
                 VStack(alignment: .leading, spacing: IslandLayout.rowLineSpacing) {
@@ -438,13 +489,83 @@ private struct QueueRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal, IslandLayout.rowHorizontalPadding)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(height: IslandLayout.queueRowHeight)
-            .modifier(BannerGlass(radius: IslandLayout.rowCorner))
-            .contentShape(RoundedRectangle(cornerRadius: IslandLayout.rowCorner, style: .continuous))
+            .frame(width: full, height: IslandLayout.queueRowHeight, alignment: .leading)
+            .offset(x: -reveal)
         }
         .buttonStyle(.plain)
+        .frame(width: max(0, full - reveal), height: IslandLayout.queueRowHeight, alignment: .leading)
+        .clipShape(shape)
+        .modifier(BannerGlass(radius: IslandLayout.rowCorner))
+        .contentShape(shape)
         .accessibilityLabel(Text(verbatim: item.spokenLabel))
+        .accessibilityAction(named: "Clear") { clear() }
+    }
+
+    /// A click on a row that is open closes it, and a click that ends a drag does nothing.
+    private func tap(state: RowSwipeState) {
+        guard !state.justSwiped else { return }
+        if state.isOpen || state.reveal > 1 {
+            withAnimation(IslandMotion.swipeSpring) { state.close() }
+        } else {
+            action()
+        }
+    }
+
+    /// The Clear pill, or the accessibility action: the pill takes the row's whole width and
+    /// the row goes.
+    private func clear() {
+        let width = model.rowFrames[item.id]?.width ?? IslandLayout.bannerWidth
+        model.swipeBegan(item.id)
+        model.swipeMoved(item.id, by: width, at: 0.01)
+        model.swipeEnded(item.id)
+    }
+
+    /// The same swipe with a mouse: a sideways drag on the row.
+    private func mouseSwipe(state: RowSwipeState) -> some Gesture {
+        DragGesture(minimumDistance: 10)
+            .onChanged { value in
+                if !state.isDragging {
+                    guard abs(value.translation.width) > abs(value.translation.height) else { return }
+                    model.swipeBegan(item.id)
+                    lastDragX = 0
+                }
+                model.swipeMoved(item.id, by: -(value.translation.width - lastDragX), at: value.time.timeIntervalSinceReferenceDate)
+                lastDragX = value.translation.width
+            }
+            .onEnded { _ in
+                guard state.isDragging else { return }
+                model.swipeEnded(item.id)
+            }
+    }
+}
+
+/// The pill a swipe brings out beside a row. Its own piece of glass, as wide as the swipe
+/// has made room for.
+private struct ClearPill: View {
+    let width: CGFloat
+    let action: () -> Void
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: IslandLayout.rowCorner, style: .continuous)
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Text("Clear")
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(Color.white)
+                .lineLimit(1)
+                .fixedSize()
+                .opacity(min(1, width / 56))
+                .frame(width: width, height: IslandLayout.queueRowHeight)
+        }
+        .buttonStyle(.plain)
+        .frame(width: width, height: IslandLayout.queueRowHeight)
+        .clipShape(shape)
+        .modifier(BannerGlass(radius: IslandLayout.rowCorner))
+        .opacity(width > 1 ? 1 : 0)
+        .allowsHitTesting(width > 24)
+        .accessibilityHidden(width < 8)
     }
 }
 

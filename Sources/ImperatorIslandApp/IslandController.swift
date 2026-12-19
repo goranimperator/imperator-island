@@ -8,6 +8,7 @@ final class IslandController {
     let panel: IslandPanel
     let content: IslandContentView
     let model: IslandModel
+    let rowSwipe = RowSwipeInput()
     let displaySeconds: () -> Int
     let visibleRows: () -> Int
     /// Every event monitor the island uses, alive only while the island is on screen. A
@@ -174,6 +175,10 @@ final class IslandController {
             self.logger.info("dismiss: swipe up")
             self.dismissIsland()
         }
+        panel.onRowSwipe = { [weak self] event in
+            guard let self else { return false }
+            return self.rowSwipe.handle(event, model: self.model, in: self.content.hostingView)
+        }
         panel.onScrollExpand = { [weak self] in
             guard let self else { return }
             // Only the banner opens on a scroll. In the open list a scroll moves the rows.
@@ -241,6 +246,10 @@ final class IslandController {
         updateListCap()
         let desiredHeight = targetHeight
         let expandedNow = model.phase == .expanded
+        // A row that leaves the open list is still drawn collapsing for the length of the
+        // morph, and the Clear all button glides up with it, so the window keeps the height it
+        // had until the snap.
+        let heldHeight = expandedNow ? lastExpandedHeight : nil
         if expandedNow { lastExpandedHeight = desiredHeight }
         if scheduledItemID != model.item?.id || scheduledExpanded != expandedNow {
             scheduledItemID = model.item?.id
@@ -289,7 +298,7 @@ final class IslandController {
         // state it ended in. The content animates inside the roomier window, so the
         // window itself never follows a spring.
         takeKeyboardForList()
-        let union = unionSize(targetHeight: desiredHeight, expandedNow: expandedNow)
+        let union = unionSize(targetHeight: desiredHeight, expandedNow: expandedNow, holding: heldHeight)
         place(width: union.width, height: union.height)
         panel.hasShadow = false
         // Only now, with the window already at its union size, may the content change
@@ -342,11 +351,11 @@ final class IslandController {
 
     /// The window during a morph: wide enough for the wider state and tall enough for
     /// the taller one, from the values in `IslandLayout`.
-    func unionSize(targetHeight: CGFloat, expandedNow: Bool) -> CGSize {
+    func unionSize(targetHeight: CGFloat, expandedNow: Bool, holding: CGFloat? = nil) -> CGSize {
         let collapsed = CGSize(width: measuredCollapsedWidth, height: IslandMetrics.collapsedHeight)
         let expandedHeight: CGFloat
         if expandedNow {
-            expandedHeight = targetHeight
+            expandedHeight = max(targetHeight, holding ?? 0)
         } else {
             // Collapsing: the list is gone from the model, so its last measured height
             // is what the window must still hold while the content shrinks.

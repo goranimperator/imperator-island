@@ -50,6 +50,7 @@ Notifications that arrive while one is showing queue up and each gets the full d
 | Scroll up | Dismisses the banner. In the open list it only scrolls and never closes it |
 | Click elsewhere | Dismisses the banner or the list |
 | Escape | Closes the list. A banner never takes the keyboard from the app you are typing in |
+| Swipe a row left, two fingers or a drag | In the open list: the row gets narrower and a Clear pill grows beside it. Let go half way and Clear stays open. A swipe across the row clears it, and a swipe right closes Clear |
 
 A list stays open until you click outside, press Escape or scroll up in the menu bar.
 
@@ -65,7 +66,7 @@ There is no per app switch. System Settings decides which apps may send notifica
 
 ## The notification list
 
-The list shows what is queued and what the island has already shown. Each row is a headline and one line of text. It keeps the last 20 shown entries, in the order they arrived, so the gesture has something to open after a banner has collapsed. An entry stays when its notification is cleared in Notification Center, and goes when its app comes to the front. Opening an entry opens its app and drops the entry; Clear all drops everything at once. Closing the list does not replay the entries as banners. With nothing to show it opens as `No notifications` in a glass island the size of a row, with no Clear all button. Without Full Disk Access it says that instead, and a click opens Settings.
+The list shows what is queued and what the island has already shown. Each row is a headline and one line of text. It keeps the last 20 shown entries, in the order they arrived, so the gesture has something to open after a banner has collapsed. An entry stays when its notification is cleared in Notification Center, and goes when its app comes to the front. Opening an entry opens its app and drops the entry; Clear all drops everything at once. Swipe a row left to clear that one row: it leaves the list and the history, and the notification stays in Notification Center, which only Clear all empties. The swipe resists like a scroll view that is pulled past its edge, and the row clears when the pull reaches about three fifths of its width or the swipe is a hard flick. Closing the list does not replay the entries as banners. With nothing to show it opens as `No notifications` in a glass island the size of a row, with no Clear all button. Without Full Disk Access it says that instead, and a click opens Settings.
 
 Every banner and row is real Liquid Glass, 356 points wide, in the background chosen in Settings. What is specific to this app:
 
@@ -144,7 +145,7 @@ swift test
 
 The suite covers the store reader against a fixture database with the real schema, the plist decode, the queue and history rules, the layout and hit shapes, the gesture and monitor rules, the Clear all sequence and the delete transaction, the menu bar glyph, release version comparison and the one time settings migration. The store is read into memory, never copied to disk, and a test compares that reading with SQLite's own. The live store is not read in tests: it needs Full Disk Access, which a test process has no business holding.
 
-Probe flags drive the island without a mouse. They exist only in a build made with `make bundle PROBES=1`, never in a release: `--samples` loads twenty made-up notifications in memory, `--gallery` opens a window with twenty banners, and `--settings` opens Settings, and `--probe-overlap`, `--probe-list`, `--probe-rows`, `--probe-morph`, `--probe-store` and `--probe-pill-height` run one scenario and exit. `--probe-clear` clears the real Notification Center, so use it with care.
+Probe flags drive the island without a mouse. They exist only in a build made with `make bundle PROBES=1`, never in a release: `--samples` loads twenty made-up notifications in memory (`--samples 10` loads ten), `--gallery` opens a window with twenty banners, and `--settings` opens Settings, and `--probe-overlap`, `--probe-list`, `--probe-rows`, `--probe-morph`, `--probe-store` and `--probe-pill-height` run one scenario and exit. `--probe-swipe` holds four rows in four swipe states, `--probe-swipe-live` reports where the rows are and how far each is swiped, and `--probe-clear-row` clears the second row as a full swipe does. `--probe-clear` clears the real Notification Center, so use it with care.
 
 ## Known limits
 

@@ -429,3 +429,51 @@ struct RepeatFilterTests {
         #expect(answers == [false, false])
     }
 }
+
+@Suite("Clear one row")
+struct ClearOneRowTests {
+    private func rowIDs(_ queue: IslandQueue) -> [Int64] {
+        ([queue.current].compactMap { $0 } + queue.queued).map(\.recordID)
+    }
+
+    @Test("A row cleared in a live list goes, and the other rows stay in order")
+    func liveList() {
+        var queue = IslandQueue()
+        _ = queue.present(entry(1))
+        _ = queue.present(entry(2, at: 1))
+        _ = queue.present(entry(3, at: 2))
+        _ = queue.showList()
+        #expect(rowIDs(queue) == [1, 2, 3])
+        let target = entry(2, at: 1)
+        let change = queue.remove { $0.id == target.id }
+        #expect(!change.isEmpty)
+        #expect(rowIDs(queue) == [1, 3])
+        #expect(queue.phase == .expanded)
+    }
+
+    @Test("A row cleared in the history list leaves the history without it")
+    func historyList() {
+        var queue = queueWithHistory(entry(1), entry(2, at: 1))
+        _ = queue.present(entry(3, at: 2))
+        _ = queue.dismiss()
+        _ = queue.showList()
+        #expect(queue.isHistoryList)
+        let before = rowIDs(queue)
+        #expect(before.count == 3)
+        let target = entry(2, at: 1)
+        _ = queue.remove { $0.id == target.id }
+        #expect(rowIDs(queue).count == 2)
+        #expect(!rowIDs(queue).contains(2))
+        #expect(!queue.history.contains { $0.id == target.id })
+    }
+
+    @Test("Clearing the last row closes a history list")
+    func lastRow() {
+        var queue = queueWithHistory(entry(1), entry(2, at: 1))
+        _ = queue.showList()
+        for id in rowIDs(queue) {
+            _ = queue.remove { $0.recordID == id }
+        }
+        #expect(queue.phase == .hidden)
+    }
+}
