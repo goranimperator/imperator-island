@@ -1,29 +1,32 @@
 import SwiftUI
 
-/// A button in a settings page: neutral text on a quiet filled surface, brighter under the
-/// pointer. The system's own button draws its label in the tint, which is Imperator red
-/// here, and red text on a button reads as a warning.
+/// A grey filled button in the Settings window: the unselected look of the choice buttons
+/// (brandbook 3.2 and 7.20), 12pt semibold text on a quiet fill. The system's own button
+/// draws its label in the tint, which is Imperator red here, and red text on a button
+/// reads as a warning. No hover state; the fill darkens only while the button is pressed.
 struct ActionButton: View {
     let title: String
     let action: () -> Void
 
-    @State private var hovering = false
-
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Color.primary)
+                .font(.system(size: 12, weight: .semibold))
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(Color.white.opacity(hovering ? 0.16 : 0.08))
-                )
-                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .animation(HoverFade.animation, value: hovering)
+        .buttonStyle(GreyFillStyle())
+    }
+}
+
+private struct GreyFillStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(Color.primary)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.white.opacity(configuration.isPressed ? 0.20 : 0.10))
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 }

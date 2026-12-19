@@ -4,7 +4,7 @@
 
 <p align="center">A macOS menu bar app that shows notifications from every app as an iPhone style banner under the menu bar, and takes you to the message or the app behind one when you click it.</p>
 
-<p align="center">Requires macOS 27.2 or later on Apple silicon. Built and tested on macOS 27.3.</p>
+<p align="center">Requires macOS 27.3 or later on Apple silicon. Built and tested on macOS 27.3.</p>
 
 <p align="center"><img src="docs/banner.png" width="404" alt="Notification banners: sender icon, headline, age and two lines of text, as Liquid Glass"></p>
 <p align="center">Install at your own risk. The app is not notarized and carries no Apple Developer signature, so macOS cannot vouch for it. It is provided as is, with no warranty, under the MIT license.</p>
@@ -85,16 +85,20 @@ The Clear all button in the list clears at once, with no question first, and it 
 
 ## Settings
 
-One page, no tabs.
+One page, no tabs, in four sections.
 
-- Keep on screen in seconds: 1, 2, 3, 4 or 5.
-- Max notifications in list: 4, 6, 8, 10 or 12 (default 8). A change applies the next time the list opens.
-- Background: Glass (default), Dark glass, Frost or Dark frost. Glass is clear Liquid Glass, tinted darker as the Liquid Glass slider in System Settings, Appearance moves toward Tinted. Dark glass is the same clear glass with a thin black fill under it and does not follow the slider. Frost is frosted glass, and Dark frost is frosted glass over a darker fill. It applies to the banner, the rows and Clear all at once.
-- Open at Login.
-- Updates: a daily check of the latest GitHub release, on by default and switched off here, Check Now, and a Download link. The one request sends only the app name and version.
-- Access: the state of Full Disk Access and Accessibility. While one is off, Settings shows how to switch it on, with a button to it.
-- Native banners: a button to the Notifications pane.
-- Test notification.
+- **Display.**
+  - Background: Glass (default), Dark glass, Frost or Dark frost. Glass is clear Liquid Glass, tinted darker as the Liquid Glass slider in System Settings, Appearance moves toward Tinted. Dark glass is the same clear glass with a thin black fill under it and does not follow the slider. Frost is frosted glass, and Dark frost is frosted glass over a darker fill. It applies to the banner, the rows and Clear all at once.
+  - Keep on screen in seconds: 1, 2, 3, 4 or 5.
+  - Max notifications in list: 4, 6, 8, 10 or 12 (default 8). A change applies the next time the list opens.
+- **General.** Open at Login, the same login item as the switch in the menu bar panel.
+- **Setup.**
+  - Try it: a test notification.
+  - Access: the state of Full Disk Access and Accessibility. While one is off, Settings shows how to switch it on, with a button to it.
+  - Native banners: how to stop the macOS banners, with a button to the Notifications pane.
+- **Updates.** A daily check of the latest GitHub release, on by default and switched off here, Check Now, and a Download link. The one request sends only the app name and version.
+
+The menu bar panel holds the Background choices, with Open at Login, Settings, About and Quit at the bottom.
 
 ## The part macOS does not allow
 
@@ -135,7 +139,7 @@ The toolchain is the newest of everything: macOS 27.3, Xcode 27.3, Swift 6.4.4, 
 otool -l build/ImperatorIsland.app/Contents/MacOS/ImperatorIsland | awk '/LC_BUILD_VERSION/,/^$/' | grep -E "minos|sdk"
 ```
 
-Expect `minos 27.2` and `sdk 27.3`.
+Expect `minos 27.3` and `sdk 27.3`.
 
 ## Verification
 
@@ -145,7 +149,7 @@ swift test
 
 The suite covers the store reader against a fixture database with the real schema, the plist decode, the queue and history rules, the layout and hit shapes, the gesture and monitor rules, the Clear all sequence and the delete transaction, the menu bar glyph, release version comparison and the one time settings migration. The store is read into memory, never copied to disk, and a test compares that reading with SQLite's own. The live store is not read in tests: it needs Full Disk Access, which a test process has no business holding.
 
-Probe flags drive the island without a mouse. They exist only in a build made with `make bundle PROBES=1`, never in a release: `--samples` loads twenty made-up notifications in memory (`--samples 10` loads ten), `--gallery` opens a window with twenty banners, and `--settings` opens Settings, and `--probe-overlap`, `--probe-list`, `--probe-rows`, `--probe-morph`, `--probe-store` and `--probe-pill-height` run one scenario and exit. `--probe-swipe` holds four rows in four swipe states, `--probe-swipe-live` reports where the rows are and how far each is swiped, and `--probe-clear-row` clears the second row as a full swipe does. `--probe-clear` clears the real Notification Center, so use it with care.
+Probe flags drive the island without a mouse. They exist only in a build made with `make bundle PROBES=1`, never in a release: `--samples` loads twenty made-up notifications in memory (`--samples 10` loads ten), `--gallery` opens a window with twenty banners, `--settings` opens Settings, `--panel` opens the menu bar panel, and `--probe-overlap`, `--probe-list`, `--probe-rows`, `--probe-morph`, `--probe-store` and `--probe-pill-height` run one scenario and exit. `--probe-swipe` holds four rows in four swipe states, `--probe-swipe-live` reports where the rows are and how far each is swiped, and `--probe-clear-row` clears the second row as a full swipe does. `--probe-clear` clears the real Notification Center, so use it with care.
 
 ## Known limits
 
@@ -166,7 +170,7 @@ make dist VERSION=x.y.z
 make release VERSION=x.y.z
 ```
 
-`dist` builds a zip for Apple silicon in `dist/` and touches nothing in git. `release` bumps the version, commits, tags, pushes and publishes the GitHub release, and only runs on a clean tree.
+`dist` builds a zip for Apple silicon in `dist/` and touches nothing in git. `release` bumps the version, commits, tags, pushes and publishes the GitHub release. It needs the [GitHub CLI](https://cli.github.com) signed in, and everything is checked before anything changes: no uncommitted changes and no untracked file in `Sources` or `Resources`, the branch `main`, a version `x.y.z` or `x.y.z.w` newer than the last tag, and neither the tag nor the release already there. The `check-version` and `release` targets live in `imperator.mk`, the release part every Imperator app shares. Tags are `v` plus the version (`v1.0.0`, or `v1.0.0.1` for a small fix).
 
 ## Layout
 
@@ -176,6 +180,7 @@ make release VERSION=x.y.z
 | `Sources/ImperatorIslandApp` | AppKit and SwiftUI shell: island panel, status item, menu, settings, About, update check. |
 | `Tests/IslandCoreTests` | Swift Testing suites for the core. |
 | `Resources` | `Info.plist` and the app icon. |
+| `imperator.mk` | The release targets every Imperator app shares, copied from the brandbook. |
 
 ## License
 

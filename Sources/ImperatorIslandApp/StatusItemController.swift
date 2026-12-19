@@ -8,16 +8,13 @@ import os
 final class StatusItemController {
     private let app: AppDelegate
     private let statusItem: NSStatusItem
+    /// Brandbook 6.1: the standard panel, which sizes, places, shows and closes itself.
     private let panel: MenuBarPanel
-    private let hosting: NSHostingView<MenuPanelView>
-    private var globalMonitor: Any?
-    private var localMonitor: Any?
     /// Menu bar wide scroll: a trackpad swipe or a few wheel notches over the bar opens
     /// the list. It is the only way in with the mouse.
     private var menuBarScrollMonitor: Any?
     private var menuBarScrollLocalMonitor: Any?
     private var scroll = ScrollGesture()
-    private var needsLayout = true
     /// The red dot over the icon while notifications wait. A view on top of the button,
     /// so the glyph underneath stays a template and keeps tinting for light and dark.
     private var badgeDot: NSView?
@@ -30,16 +27,9 @@ final class StatusItemController {
     init(app: AppDelegate) {
         self.app = app
         self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        self.panel = MenuBarPanel(
-            contentRect: NSRect(x: 0, y: 0, width: MenuPanelMetrics.width, height: 200),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        self.hosting = NSHostingView(rootView: MenuPanelView(app: app))
+        self.panel = MenuBarPanel(content: MenuPanelView(app: app), width: MenuPanelView.width)
         configureStatusItem()
-        configurePanel()
-        observeContent()
+        observeBadge()
     }
 
     private func configureStatusItem() {
@@ -102,42 +92,16 @@ final class StatusItemController {
         }
     }
 
-    private func configurePanel() {
-        panel.level = .popUpMenu
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = true
-        panel.isMovable = false
-        panel.hidesOnDeactivate = false
-        panel.animationBehavior = .none
-        panel.isReleasedWhenClosed = false
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.onEscape = { [weak self] in self?.close() }
-
-        let background = MenuBarPanelBackground(frame: .zero)
-        hosting.translatesAutoresizingMaskIntoConstraints = false
-        background.addSubview(hosting)
-        NSLayoutConstraint.activate([
-            hosting.leadingAnchor.constraint(equalTo: background.leadingAnchor),
-            hosting.trailingAnchor.constraint(equalTo: background.trailingAnchor),
-            hosting.topAnchor.constraint(equalTo: background.topAnchor),
-            hosting.bottomAnchor.constraint(equalTo: background.bottomAnchor)
-        ])
-        panel.contentView = background
-    }
-
     /// Observation delivers the change on the willSet edge, before the value is
     /// readable, so the next read happens in a task on the following turn of the
     /// run loop. Re-arming first keeps the tracking alive for the next change.
-    private func observeContent() {
+    private func observeBadge() {
         withObservationTracking {
-            _ = app.state
             _ = app.pendingCount
         } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self else { return }
-                self.observeContent()
-                self.layoutChanged()
+                self.observeBadge()
                 self.updateBadge(self.app.pendingCount)
             }
         }
@@ -155,15 +119,19 @@ final class StatusItemController {
     @objc private func pressed() { toggle() }
 
     func open() {
-        if needsLayout { applyLayout() }
-        panel.makeKeyAndOrderFront(nil)
+        guard let button = statusItem.button else { return }
+        // The panel lives as long as the app, so its switch is read again each time it
+        // shows, in case System Settings changed the login item meanwhile.
+        LaunchAtLogin.shared.refresh()
+        panel.show(from: button)
+        // As in the other Imperator apps: active and key, or AppKit draws the panel's
+        // switches in their inactive grey even when on, and Escape goes to the app in front.
         NSApp.activate()
-        installMonitors()
+        panel.makeKey()
     }
 
     func close() {
-        removeMonitors()
-        panel.orderOut(nil)
+        panel.close()
     }
 
     /// Scroll down over the bar opens the list. The pointer has to be in the bar band
@@ -224,73 +192,6 @@ final class StatusItemController {
             if band > 0, point.y >= frame.maxY - band { return true }
         }
         return false
-    }
-
-    /// Every state change lands here. Laying a hidden panel out on each of them is
-    /// wasted work: the flag is enough until the panel is actually shown.
-    func layoutChanged() {
-        needsLayout = true
-        guard panel.isVisible else { return }
-        applyLayout()
-    }
-
-    private func applyLayout() {
-        needsLayout = false
-        hosting.layoutSubtreeIfNeeded()
-        let fitted = hosting.fittingSize
-        let height = max(1, ceil(fitted.height))
-        panel.setContentSize(NSSize(width: MenuPanelMetrics.width, height: height))
-        position()
-    }
-
-    private func position() {
-        guard let button = statusItem.button,
-              let buttonWindow = button.window
-        else { return }
-        let buttonFrame = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
-        let screen = buttonWindow.screen ?? NSScreen.main
-        let visible = screen?.visibleFrame ?? .zero
-
-        var x = buttonFrame.midX - MenuPanelMetrics.width / 2
-        x = min(max(x, visible.minX + MenuPanelMetrics.screenEdgeInset), visible.maxX - MenuPanelMetrics.width - MenuPanelMetrics.screenEdgeInset)
-        // From the status button's lower edge, as in the other Imperator menu bar apps, so
-        // the panel lands at the same height in all of them.
-        let y = buttonFrame.minY - MenuPanelMetrics.gapBelowMenuBar - panel.frame.height
-        panel.setFrameOrigin(NSPoint(x: x, y: y))
-    }
-
-    private func installMonitors() {
-        removeMonitors()
-        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            self?.closeIfPointerOutside()
-        }
-        localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
-            self?.closeIfPointerOutside()
-            return event
-        }
-    }
-
-    private func removeMonitors() {
-        if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
-        if let localMonitor { NSEvent.removeMonitor(localMonitor) }
-        globalMonitor = nil
-        localMonitor = nil
-    }
-
-    /// Decide by pointer location, never by which window the event landed in. The
-    /// first click into an inactive accessory app arrives as a global event before
-    /// the control sees it, and closing on that would dismiss the panel under the
-    /// click. A click on the status item is left to the click overlay, which is the
-    /// toggle.
-    private func closeIfPointerOutside() {
-        let pointer = NSEvent.mouseLocation
-        if panel.frame.contains(pointer) { return }
-        if let button = statusItem.button,
-           let window = button.window,
-           window.convertToScreen(button.convert(button.bounds, to: nil)).contains(pointer) {
-            return
-        }
-        close()
     }
 }
 

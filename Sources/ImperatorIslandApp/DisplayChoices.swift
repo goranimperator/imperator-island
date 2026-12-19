@@ -1,51 +1,59 @@
 import IslandCore
 import SwiftUI
 
-/// Keep on screen, Max notifications and Background. Settings shows all three with a note
-/// under each; the menu bar panel shows only Background, without the note, so it is one
-/// click away.
-struct DisplayChoices: View {
-    var showsNotes = true
-    var backgroundOnly = false
-
-    @Bindable private var settings = AppSettings.shared
+/// Background: the four looks of the island, two to a row. The Settings window and the
+/// menu bar panel both show this one, so the two cannot drift apart.
+struct BackgroundChoices: View {
     @AppStorage(IslandBackground.storageKey) private var background = IslandBackground.default.rawValue
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if !backgroundOnly {
-                ChoiceButtons(
-                    title: "Keep on screen in seconds",
-                    choices: AppSettings.allowedSeconds.map { (id: $0, title: "\($0)") },
-                    selection: $settings.displaySeconds
-                )
-                note("Seconds before the banner collapses. An open list stays open.")
-
-                ChoiceButtons(
-                    title: "Max notifications in list",
-                    choices: IslandLayout.visibleRowChoices.map { (id: $0, title: "\($0)") },
-                    selection: $settings.visibleRows
-                )
-                note("Pills shown at once. With more, the list scrolls.")
-            }
-
-            ChoiceButtons(
-                title: "Background",
-                choices: IslandBackground.allCases.map { (id: $0.rawValue, title: $0.title) },
-                selection: $background,
-                columns: 2
-            )
-            note("\"Glass\" follows the Liquid Glass setting in Appearance. The dark choices add a dark fill.")
-        }
+    private static let rows: [[IslandBackground]] = stride(from: 0, to: IslandBackground.allCases.count, by: 2).map {
+        Array(IslandBackground.allCases[$0..<min($0 + 2, IslandBackground.allCases.count)])
     }
 
-    @ViewBuilder
-    private func note(_ text: String) -> some View {
-        if showsNotes {
-            Text(text)
-                .font(.system(size: 10))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+    var body: some View {
+        // The look the island draws: a stored value that is not one of the choices means
+        // the default, so the default is the one shown as chosen.
+        let current = IslandBackground.resolve(background)
+        VStack(spacing: 6) {
+            ForEach(Array(Self.rows.enumerated()), id: \.offset) { _, row in
+                SegmentRow {
+                    ForEach(row) { look in
+                        SegmentButton(label: look.title, selected: current == look) {
+                            background = look.rawValue
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Keep on screen in seconds: how long a banner stays before the island collapses.
+struct SecondsChoices: View {
+    private let settings = AppSettings.shared
+
+    var body: some View {
+        SegmentRow {
+            ForEach(Array(AppSettings.allowedSeconds), id: \.self) { seconds in
+                SegmentButton(label: "\(seconds)", selected: settings.displaySeconds == seconds) {
+                    settings.displaySeconds = seconds
+                }
+            }
+        }
+    }
+}
+
+/// Max notifications in list: how many pills show before the list scrolls.
+struct VisibleRowsChoices: View {
+    private let settings = AppSettings.shared
+
+    var body: some View {
+        SegmentRow {
+            ForEach(IslandLayout.visibleRowChoices, id: \.self) { rows in
+                SegmentButton(label: "\(rows)", selected: settings.visibleRows == rows) {
+                    settings.visibleRows = rows
+                }
+            }
         }
     }
 }

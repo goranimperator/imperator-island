@@ -193,18 +193,18 @@ private nonisolated struct LatestRelease: Decodable {
     }
 }
 
-/// The Settings rows for the update check: the switch, the last result with the running
-/// version, and Download and Check Now.
+/// The Settings window's Updates section, as in Imperator FinderTerminal: the switch, then
+/// the last result with the running version beside Download and Check Now.
 struct UpdateRows: View {
     @AppStorage(UpdateChecker.enabledKey) private var checkForUpdates = true
 
     private var checker: UpdateChecker { .shared }
 
     var body: some View {
-        VStack(spacing: 8) {
-            HStack {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
                 Text("Check for updates")
-                    .font(.caption)
+                    .font(.system(size: 13))
                 Spacer()
                 Toggle("", isOn: $checkForUpdates)
                     .toggleStyle(.switch)
@@ -215,24 +215,33 @@ struct UpdateRows: View {
                         if on { checker.checkIfDue() }
                     }
             }
-            .hoverFade()
+            .frame(height: 16)
+            .padding(.vertical, 10)
+
+            Divider().opacity(0.5)
 
             HStack(spacing: 8) {
+                // .secondary, not .tertiary: this line carries the answer the user came
+                // for, and tertiary measures 2.25:1 on this background, under the 4.5:1
+                // WCAG AA wants.
                 Text(status)
-                    .font(.caption)
-                    .foregroundStyle(checker.available == nil ? Color.secondary : Color.primary)
-                    .lineLimit(1)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
                 Spacer()
                 if let available = checker.available {
-                    HoverButton(action: { UpdateChecker.open(available.page) }) {
+                    Button(action: { UpdateChecker.open(available.page) }) {
                         Text("Download").font(.caption)
                     }
+                    .buttonStyle(PressedButtonStyle())
                 }
-                HoverButton(action: { Task { await checker.check() } }) {
+                // Runs even with the switch off: asking is explicit.
+                Button(action: { Task { await checker.check() } }) {
                     Text("Check Now").font(.caption)
                 }
+                .buttonStyle(PressedButtonStyle())
                 .disabled(checker.status == .checking)
             }
+            .padding(.vertical, 10)
         }
     }
 

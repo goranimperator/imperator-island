@@ -14,7 +14,7 @@ let package = Package(
     name: "ImperatorIsland",
     // The oldest macOS the app runs on. The SDK stamp is a separate number, and
     // `make bundle` sets it: see SDK_STAMP in the Makefile.
-    platforms: [.macOS("27.2")],
+    platforms: [.macOS("27.3")],
     products: [
         .executable(name: "ImperatorIsland", targets: ["ImperatorIslandApp"]),
         .library(name: "IslandCore", targets: ["IslandCore"])

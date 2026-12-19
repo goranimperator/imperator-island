@@ -276,6 +276,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindow = window
     }
 
+    #if PROBES
+    /// Opens the menu bar panel without a click, for the probe that measures it.
+    func openMenuPanel() {
+        statusItemController?.open()
+    }
+    #endif
+
     func openFullDiskAccess() {
         FullDiskAccess.openPrivacySettings()
     }

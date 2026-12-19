@@ -91,6 +91,13 @@ extension AppDelegate {
         if arguments.contains("--settings") {
             openSettings()
         }
+        if arguments.contains("--panel") {
+            // Opens the menu bar panel without a click, a second after launch so the
+            // status item has its place in the bar, for measuring and photographing it.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                self?.openMenuPanel()
+            }
+        }
         if arguments.contains("--probe-clear-row") {
             // Clears the second row the way a full swipe does, four seconds after the start,
             // so the exit can be filmed with screenshots.

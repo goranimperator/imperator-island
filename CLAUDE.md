@@ -11,7 +11,16 @@ make bundle
 make bundle PROBES=1
 ```
 
-`make bundle` signs `build/ImperatorIsland.app` with the identity named by `SIGN_IDENTITY` (default "Imperator Dev"; `-` signs ad hoc). A normal build has no probe code. `make bundle PROBES=1` compiles in the probe flags (`--probe-overlap`, `--probe-list`, `--probe-rows`, `--probe-morph`, `--probe-store`, `--probe-pill-height`, `--probe-press`, `--probe-swipe`, `--probe-swipe-live`, `--probe-clear-row`, `--probe-clear`) and `--samples`, `--gallery` and `--settings`, which drive the island without a mouse. `--samples` loads twenty made-up notifications in memory (`--samples 10` loads ten), `--gallery` opens a window with twenty banners, and `--settings` opens the Settings window. `--probe-clear` clears the real Notification Center: never run it in a session.
+`make bundle` signs `build/ImperatorIsland.app` with the identity named by `SIGN_IDENTITY` (default "Imperator Dev"; `-` signs ad hoc). A normal build has no probe code. `make bundle PROBES=1` compiles in the probe flags (`--probe-overlap`, `--probe-list`, `--probe-rows`, `--probe-morph`, `--probe-store`, `--probe-pill-height`, `--probe-press`, `--probe-swipe`, `--probe-swipe-live`, `--probe-clear-row`, `--probe-clear`) and `--samples`, `--gallery`, `--settings` and `--panel`, which drive the island without a mouse. `--samples` loads twenty made-up notifications in memory (`--samples 10` loads ten), `--gallery` opens a window with twenty banners, `--settings` opens the Settings window, and `--panel` opens the menu bar panel. `--probe-clear` clears the real Notification Center: never run it in a session.
+
+## Release
+
+```
+make dist VERSION=x.y.z
+make release VERSION=x.y.z
+```
+
+`check-version` and `release` come from `imperator.mk`, the release part every Imperator app shares, copied from the brandbook (`docs/drafts/templates/imperator.mk` in `imperator-apps-brandbook`); change it there, not here. It needs `gh` signed in and refuses uncommitted changes, an untracked file in `Sources` or `Resources`, a branch other than `main`, a version that is not `x.y.z` or `x.y.z.w` or not newer than the last tag, and a tag or release that already exists. `CFBundleVersion` is the commit count INCLUDING the release commit (`RELEASE_BUILD_NUMBER` in `imperator.mk`). `NOTES="..."` replaces the lead sentence of the release notes (`RELEASE_NOTES` in the Makefile); the Gatekeeper paragraph always follows it. Release only on Goran's word.
 
 ## Layout
 

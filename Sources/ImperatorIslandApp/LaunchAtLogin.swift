@@ -1,63 +1,97 @@
 import IslandCore
+import Observation
 import ServiceManagement
 import SwiftUI
 import os
 
-enum LaunchAtLogin {
-    private static let logger = Logger(subsystem: AppIdentity.bundleIdentifier, category: "login")
+/// The login item behind both Open at Login switches: the menu bar panel's footer and the
+/// Settings window's General section (brandbook 6.4 and 7.2). One observed value, so a click
+/// in either place shows in the other at once. It is read from macOS again whenever a switch
+/// is about to show, since System Settings can change it too.
+@MainActor
+@Observable
+final class LaunchAtLogin {
+    static let shared = LaunchAtLogin()
 
-    static var isEnabled: Bool {
-        SMAppService.mainApp.status == .enabled
+    private(set) var isEnabled = SMAppService.mainApp.status == .enabled
+
+    @ObservationIgnored private let logger = Logger(subsystem: AppIdentity.bundleIdentifier, category: "login")
+
+    /// Reads the login item from macOS.
+    func refresh() {
+        isEnabled = SMAppService.mainApp.status == .enabled
     }
 
-    static func set(_ enabled: Bool) {
+    /// The click, and the only path that writes. The switch follows it at once, then shows
+    /// what macOS did rather than what was asked, so a refused registration snaps it back.
+    func set(_ enabled: Bool) {
+        isEnabled = enabled
+        let service = SMAppService.mainApp
         do {
-            if enabled {
-                if SMAppService.mainApp.status != .enabled {
-                    try SMAppService.mainApp.register()
-                }
-            } else if SMAppService.mainApp.status == .enabled {
-                try SMAppService.mainApp.unregister()
-            }
-            // A self-signed app is registered but waits for the user's approval in System
-            // Settings, Login Items. Without a pointer there the switch just snaps back.
-            if enabled, SMAppService.mainApp.status == .requiresApproval {
-                logger.notice("open at login needs approval in Login Items")
-                SMAppService.openSystemSettingsLoginItems()
-            }
+            if enabled { try service.register() } else { try service.unregister() }
         } catch {
-            // Registration can fail for a moved bundle. The toggle reflects the real
-            // status afterwards, so the UI corrects itself; the log says why.
+            // Registration can fail for a moved bundle; the log says why.
             logger.error("open at login failed: \(error.localizedDescription, privacy: .public)")
+        }
+        // A self-signed app is registered but waits for the user's approval in System
+        // Settings, Login Items. Without a pointer there the switch just snaps back.
+        if enabled, service.status == .requiresApproval {
+            logger.notice("open at login needs approval in Login Items")
+            SMAppService.openSystemSettingsLoginItems()
+        }
+        refresh()
+    }
+}
+
+/// Brandbook 7.2: the label and the switch in the menu bar panel's footer, the switch scaled
+/// from the label's side so the gap is 8pt as drawn.
+struct LaunchAtLoginToggle: View {
+    private let login = LaunchAtLogin.shared
+
+    var body: some View {
+        let isOn = login.isEnabled
+        HStack(spacing: 8) {
+            Text("Open at Login")
+                .font(.caption)
+            // A binding with an action, never onChange: a click is the only write.
+            Toggle("", isOn: Binding(get: { isOn }, set: { login.set($0) }))
+                .toggleStyle(.switch)
+                .scaleEffect(0.55, anchor: .leading)
+                .tint(AppColors.brand)
+                .labelsHidden()
+        }
+        // The switch keeps a 24pt layout height; the row is held to 16pt (7.2).
+        .frame(height: 16)
+        .onAppear { login.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            login.refresh()
         }
     }
 }
 
-/// Brandbook 7.2: the label and the switch, dimmed until hovered. The menu footer and the
-/// settings window both use this one, so they cannot drift apart.
-struct LaunchAtLoginToggle: View {
-    @State private var isEnabled = LaunchAtLogin.isEnabled
-    @State private var isHovered = false
+/// Brandbook 6.4: Open at Login in the Settings window's General section, a 13pt label and
+/// the switch scaled from its trailing edge.
+struct LoginItemRow: View {
+    private let login = LaunchAtLogin.shared
 
     var body: some View {
-        HStack(spacing: 6) {
+        let isOn = login.isEnabled
+        HStack(spacing: 8) {
             Text("Open at Login")
-                .font(.caption)
-            Toggle("", isOn: $isEnabled)
+                .font(.system(size: 13))
+            Spacer()
+            // A binding with an action, never onChange: a click is the only write.
+            Toggle("", isOn: Binding(get: { isOn }, set: { login.set($0) }))
                 .toggleStyle(.switch)
-                .scaleEffect(0.55)
+                .scaleEffect(0.55, anchor: .trailing)
                 .tint(AppColors.brand)
                 .labelsHidden()
-                .onChange(of: isEnabled) { _, newValue in
-                    LaunchAtLogin.set(newValue)
-                    isEnabled = LaunchAtLogin.isEnabled
-                }
         }
-        .opacity(isHovered ? 1.0 : 0.45)
-        .animation(.easeInOut(duration: 0.2), value: isHovered)
-        .onHover { isHovered = $0 }
-        // The menu panel lives as long as the app, so the state is read again each time
-        // it shows, in case Settings or System Settings changed it meanwhile.
-        .onAppear { isEnabled = LaunchAtLogin.isEnabled }
+        .frame(height: 16)
+        .padding(.vertical, 10)
+        .onAppear { login.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            login.refresh()
+        }
     }
 }

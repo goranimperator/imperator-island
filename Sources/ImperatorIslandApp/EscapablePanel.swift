@@ -1,7 +1,7 @@
 import AppKit
 
-/// A panel that can take the keyboard and closes on Escape. The island and the menu bar
-/// panel are both this, so the two cannot disagree about what Escape does.
+/// A panel that can take the keyboard and closes on Escape: the island. The menu bar panel
+/// is the brandbook's own class (6.1), which closes on Escape the same way.
 class EscapablePanel: NSPanel {
     /// The key code of Escape (`kVK_Escape`).
     private static let escapeKeyCode: UInt16 = 53
