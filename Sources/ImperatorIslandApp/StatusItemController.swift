@@ -126,7 +126,7 @@ final class StatusItemController {
         panel.show(from: button)
         // As in the other Imperator apps: active and key, or AppKit draws the panel's
         // switches in their inactive grey even when on, and Escape goes to the app in front.
-        NSApp.activate()
+        NSApp.activate(ignoringOtherApps: true)
         panel.makeKey()
     }
 

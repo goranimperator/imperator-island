@@ -25,23 +25,42 @@ struct RowSwipeTests {
         #expect(swipe.reveal == 70)
     }
 
-    @Test("Apple's rubber band gives 46.5 points for a 100 point pull on 300")
-    func rubberBandValue() {
-        let shown = RowSwipe.rubberBand(100, dimension: 300)
-        #expect(abs(shown - 46.48) < 0.01)
-        #expect(RowSwipe.rubberBand(0, dimension: 300) == 0)
-        #expect(RowSwipe.rubberBand(-5, dimension: 300) == 0)
-    }
-
-    @Test("Past the open width the pull is resisted, and never reaches the width")
-    func resistsPastOpen() {
+    @Test("Past the open width the row still follows the finger, up to its own width")
+    func followsPastOpen() {
         var swipe = RowSwipe()
         swipe.begin()
         swipe.drag(by: open + 100, at: 0.01, rowWidth: width)
-        #expect(swipe.reveal > open)
-        #expect(swipe.reveal < open + 100)
+        #expect(swipe.reveal == open + 100)
         swipe.drag(by: 5000, at: 0.02, rowWidth: width)
-        #expect(swipe.reveal < width)
+        #expect(swipe.reveal == width)
+    }
+
+    @Test("A slow drag to 60 % of the row, held and let go, clears it")
+    func sixtyPercentClears() {
+        var swipe = RowSwipe()
+        swipe.begin()
+        swipe.drag(by: width * 0.6, at: 0.5, rowWidth: width)
+        swipe.drag(by: 0, at: 1.5, rowWidth: width)
+        #expect(swipe.end(rowWidth: width) == .clear)
+        #expect(swipe.reveal == width)
+    }
+
+    @Test("A fast drag held just short of 60 % and let go opens, it does not coast on")
+    func heldShortOpens() {
+        var swipe = RowSwipe()
+        swipe.begin()
+        drag(&swipe, width * 0.55, duration: 0.15)
+        swipe.drag(by: 0, at: 1.5, rowWidth: width)
+        #expect(swipe.end(rowWidth: width) == .snapOpen)
+    }
+
+    @Test("A fast swipe let go short of 60 % clears: its coast would carry it past")
+    func fastSwipeCoastsPast() {
+        var swipe = RowSwipe()
+        swipe.begin()
+        drag(&swipe, width * 0.4, duration: 0.15)
+        #expect(swipe.reveal == width * 0.4)
+        #expect(swipe.end(rowWidth: width) == .clear)
     }
 
     @Test("The row never moves right of where it started")
@@ -81,7 +100,7 @@ struct RowSwipeTests {
         #expect(swipe.reveal == width)
     }
 
-    @Test("A hard flick clears the row after a short pull")
+    @Test("A hard flick clears the row once its pill is out")
     func flickClears() {
         var swipe = RowSwipe()
         swipe.begin()

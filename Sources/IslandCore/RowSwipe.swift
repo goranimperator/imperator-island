@@ -5,28 +5,31 @@ import Foundation
 /// screen: the row gets narrower from the right while its Clear pill grows beside it.
 ///
 /// `reveal` is how far the row has given way, in points, and it is what both views read:
-/// the row is `width - reveal` wide and the pill is `reveal - gap` wide. The finger moves
-/// `raw`, one to one; past the open width the pill stretches against Apple's rubber band, so
-/// a long pull feels heavier and heavier until it commits.
+/// the row is `width - reveal` wide and the pill is `reveal - gap` wide. The row follows the
+/// finger one to one, all the way to the row's width, so a release is judged by what the eye
+/// sees: let go with the row 60 % across and it clears.
 public struct RowSwipe: Equatable, Sendable {
     /// What a release does.
     public enum Release: Equatable, Sendable {
         case snapClosed
         case snapOpen
-        /// A full swipe, or a flick: the row is cleared.
+        /// The row was 60 % across, or a fast swipe would have coasted it there: cleared.
         case clear
     }
 
-    /// UIScrollView's constant for the rubber band. Reverse engineered, and the same value
-    /// in every analysis of it.
-    public static let bandConstant: CGFloat = 0.55
-    /// A pull this far across the row, as a share of its width, clears it on release.
+    /// A release with the row this far across, as a share of its width, clears it.
     public static let commitFraction: CGFloat = 0.6
-    /// A flick left this fast, in points per second, clears the row once it is past the open
-    /// width, however short the pull was.
-    public static let flickVelocity: CGFloat = 1100
+    /// How far a released swipe coasts, in seconds of its speed at the release. Apple's
+    /// projection from Designing Fluid Interfaces (WWDC 2018) at UIScrollView's normal
+    /// deceleration rate, 0.998 a millisecond: about half a second. A fast swipe that lets go
+    /// short of 60 % clears when its coast would carry the row past it.
+    public static let coastTime: CGFloat = 0.998 / (1 - 0.998) / 1000
     /// A release this fast, in either direction, decides open or closed on its own.
     public static let snapVelocity: CGFloat = 500
+    /// A gap this long between two events means the fingers rested in between: a moving
+    /// trackpad gesture reports at least every 16 ms. The speed starts again from zero, so a
+    /// row held short of 60 % and let go does not coast on the speed it had a moment earlier.
+    public static let restInterval: TimeInterval = 0.05
 
     /// The reveal when the pill sits open.
     public let openReveal: CGFloat
@@ -43,13 +46,6 @@ public struct RowSwipe: Equatable, Sendable {
         self.openReveal = openReveal
     }
 
-    /// Apple's rubber band: a pull of `distance` past the edge of a view `dimension` wide
-    /// shows as this much, which approaches `dimension` and never reaches it.
-    public static func rubberBand(_ distance: CGFloat, dimension: CGFloat) -> CGFloat {
-        guard distance > 0, dimension > 0 else { return 0 }
-        return (1 - 1 / (distance * bandConstant / dimension + 1)) * dimension
-    }
-
     public mutating func begin() {
         isDragging = true
         raw = isOpen ? openReveal : 0
@@ -63,18 +59,23 @@ public struct RowSwipe: Equatable, Sendable {
         guard isDragging else { return }
         raw = max(0, raw + dx)
         if let lastTime, time > lastTime {
-            velocity = 0.6 * velocity + 0.4 * (dx / CGFloat(time - lastTime))
+            let interval = time - lastTime
+            if interval > Self.restInterval { velocity = 0 }
+            velocity = 0.6 * velocity + 0.4 * (dx / CGFloat(interval))
         }
         lastTime = time
-        reveal = Self.shown(raw: raw, open: openReveal, rowWidth: rowWidth)
+        reveal = min(raw, rowWidth)
     }
 
     /// The fingers lifted. Sets where the row comes to rest and says what to do.
     public mutating func end(rowWidth: CGFloat) -> Release {
         guard isDragging else { return isOpen ? .snapOpen : .snapClosed }
         isDragging = false
+        // The coast counts only once the pill is nearly out, so a short flick opens the row
+        // rather than clearing it.
+        let coast = raw > openReveal * 0.8 ? max(velocity, 0) * Self.coastTime : 0
         let outcome: Release
-        if raw >= Self.commitFraction * rowWidth || (velocity >= Self.flickVelocity && raw > openReveal * 0.8) {
+        if raw + coast >= Self.commitFraction * rowWidth {
             outcome = .clear
         } else if velocity <= -Self.snapVelocity {
             outcome = .snapClosed
@@ -103,11 +104,6 @@ public struct RowSwipe: Equatable, Sendable {
         isDragging = false
         raw = 0
         reveal = 0
-    }
-
-    private static func shown(raw: CGFloat, open: CGFloat, rowWidth: CGFloat) -> CGFloat {
-        guard raw > open else { return raw }
-        return open + rubberBand(raw - open, dimension: max(rowWidth - open, 1))
     }
 }
 

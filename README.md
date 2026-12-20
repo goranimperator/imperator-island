@@ -50,7 +50,7 @@ Notifications that arrive while one is showing queue up and each gets the full d
 | Scroll up | Dismisses the banner. In the open list it only scrolls and never closes it |
 | Click elsewhere | Dismisses the banner or the list |
 | Escape | Closes the list. A banner never takes the keyboard from the app you are typing in |
-| Swipe a row left, two fingers or a drag | In the open list: the row gets narrower and a Clear pill grows beside it. Let go half way and Clear stays open. A swipe across the row clears it, and a swipe right closes Clear |
+| Swipe a row left, two fingers or a drag | In the open list: the row gets narrower and a Clear pill grows beside it. The row follows the fingers. Let go with the row 60 % across and it clears; a fast swipe clears too, when its coast would carry the row that far. Let go sooner and Clear stays open, and a swipe right closes it |
 
 A list stays open until you click outside, press Escape or scroll up in the menu bar.
 
@@ -66,7 +66,7 @@ There is no per app switch. System Settings decides which apps may send notifica
 
 ## The notification list
 
-The list shows what is queued and what the island has already shown. Each row is a headline and one line of text. It keeps the last 20 shown entries, in the order they arrived, so the gesture has something to open after a banner has collapsed. An entry stays when its notification is cleared in Notification Center, and goes when its app comes to the front. Opening an entry opens its app and drops the entry; Clear all drops everything at once. Swipe a row left to clear that one row: it leaves the list and the history, and the notification stays in Notification Center, which only Clear all empties. The swipe resists like a scroll view that is pulled past its edge, and the row clears when the pull reaches about three fifths of its width or the swipe is a hard flick. Closing the list does not replay the entries as banners. With nothing to show it opens as `No notifications` in a glass island the size of a row, with no Clear all button. Without Full Disk Access it says that instead, and a click opens Settings.
+The list shows what is queued and what the island has already shown. Each row is a headline and one line of text. It keeps the last 20 shown entries, in the order they arrived, so the gesture has something to open after a banner has collapsed. An entry stays when its notification is cleared in Notification Center, and goes when its app comes to the front. Opening an entry opens its app and drops the entry; Clear all drops everything at once. Swipe a row left to clear that one row: it leaves the list and the history, and the notification stays in Notification Center, which only Clear all empties. The swipe resists like a scroll view that is pulled past its edge, and the row clears when it is let go 60 % across, or a fast swipe would coast it that far. Closing the list does not replay the entries as banners. With nothing to show it opens as `No notifications` in a glass island the size of a row, with no Clear all button. Without Full Disk Access it says that instead, and a click opens Settings.
 
 Every banner and row is real Liquid Glass, 356 points wide, in the background chosen in Settings. What is specific to this app:
 
