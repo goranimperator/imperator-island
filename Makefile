@@ -30,7 +30,10 @@ PROBE_FLAGS = $(if $(PROBES),-Xswiftc -DPROBES)
 CODESIGN      = codesign --force --options runtime --sign "$(SIGN_IDENTITY)"
 
 NOTES ?= Imperator Island shows incoming notifications as a pill that grows out of the \
-menu bar, with the whole list one gesture away.
+menu bar, with the whole list one gesture away. When another app comes to the front, \
+the menu bar panel now closes and stays closed until you click the icon again. It \
+opens and closes at once, with no animation, like the menu bar panels of macOS. The \
+copyright line in About is easier to read.
 GATEKEEPER = Signed with a self-signed certificate and not notarized, so \
 Gatekeeper blocks the first launch: open the app once, choose Done, then choose Open \
 Anyway in System Settings, Privacy & Security, or run \

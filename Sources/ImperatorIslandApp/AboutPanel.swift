@@ -102,7 +102,7 @@ struct AboutView: View {
 
             Text(AboutView.copyrightText())
                 .font(.caption)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
 
             // Brandbook 10.3: grey like the version line, never red, never underlined, no
             // hover. A Button, not a Link: a Link turns the pointer into a pointing hand,

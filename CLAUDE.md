@@ -20,7 +20,7 @@ make dist VERSION=x.y.z
 make release VERSION=x.y.z
 ```
 
-`check-version` and `release` come from `imperator.mk`, the release part every Imperator app shares, copied from the brandbook (`docs/drafts/templates/imperator.mk` in `imperator-apps-brandbook`); change it there, not here. It needs `gh` signed in and refuses uncommitted changes, an untracked file in `Sources` or `Resources`, a branch other than `main`, a version that is not `x.y.z` or `x.y.z.w` or not newer than the last tag, and a tag or release that already exists. `CFBundleVersion` is the commit count INCLUDING the release commit (`RELEASE_BUILD_NUMBER` in `imperator.mk`). `NOTES="..."` replaces the lead sentence of the release notes (`RELEASE_NOTES` in the Makefile); the Gatekeeper paragraph always follows it. Release only on Goran's word.
+`check-version` and `release` come from `imperator.mk`, the release part every Imperator app shares, copied from the brandbook (`docs/drafts/templates/imperator.mk` in `imperator-apps-brandbook`); change it there, not here. It needs `gh` signed in and refuses uncommitted changes, an untracked file in `Sources` or `Resources`, a branch other than `main`, a version that is not `x.y.z` or `x.y.z.w` or not newer than the last tag, and a tag or release that already exists. `CFBundleVersion` is the commit count INCLUDING the release commit (`RELEASE_BUILD_NUMBER` in `imperator.mk`). `NOTES` in the Makefile is the text of this release's notes: rewrite it for each release. `NOTES="..."` on the command line replaces it, and the Gatekeeper sentences (`GATEKEEPER`) always follow it (`RELEASE_NOTES`). Release only on Goran's word.
 
 ## Layout
 
@@ -39,7 +39,7 @@ make release VERSION=x.y.z
 - Bundle id is `com.goranimperator.ImperatorIsland`, also the log subsystem (`AppIdentity`).
 - Never `make install` from a session: the Full Disk Access grant belongs to the installed copy.
 - Never run Clear all, `--probe-clear`, `killall usernoted` or `deleteAllRecords` against the real store. Test the store on fixtures.
-- Every global event monitor lives in a `MonitorScope` that exists only while the island is on screen, except the menu bar scroll monitors, which are how the list opens.
+- Every global event monitor lives in a `MonitorScope` that exists only while the island is on screen, except the menu bar scroll monitors, which are how the list opens, and the click monitor of `MenuBarPanel`, which lives only while the menu bar panel is open: the panel closes when the app goes to the back. `MenuBarPanel.swift` is the brandbook's class copied byte for byte (6.1), so a method Island does not call, such as `layoutChanged()`, stays.
 - Never `git commit` or `git push` unless the owner says so in that message.
 - English only in files, comments and UI. No em dashes or en dashes anywhere.
 - Never use bare `Color.accentColor`; always `AppColors.brand`.

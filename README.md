@@ -98,7 +98,7 @@ One page, no tabs, in four sections.
   - Native banners: how to stop the macOS banners, with a button to the Notifications pane.
 - **Updates.** A daily check of the latest GitHub release, on by default and switched off here, Check Now, and a Download link. The one request sends only the app name and version.
 
-The menu bar panel holds the Background choices, with Open at Login, Settings, About and Quit at the bottom.
+The menu bar panel holds the Background choices, with Open at Login, Settings, About and Quit at the bottom. It closes on a second click on the icon, a click outside it, Escape, or when another app comes to the front.
 
 ## The part macOS does not allow
 
@@ -133,7 +133,7 @@ The identity is checked before the build starts. Full Disk Access is keyed to th
 
 `make desktop` puts a fresh copy on the Desktop. `make install` installs into `/Applications`, quitting a running copy first, and `make uninstall` removes it. The installed path never changes between builds, which is what keeps the Full Disk Access grant working.
 
-The toolchain is the newest of everything: macOS 27.3, Xcode 27.3, Swift 6.4.4, `swift-tools-version` 6.4, Swift 6 language mode and the approachable concurrency settings of a new Xcode 27 project in every target, `defaultIsolation(MainActor.self)` for the app target, Observation instead of Combine, Swift Testing instead of XCTest. The app runs on macOS 27.2 or later, and `make bundle` stamps it with the installed SDK, which decides how AppKit draws its controls. Check the stamp after a build:
+The toolchain is the newest of everything: macOS 27.3, Xcode 27.3, Swift 6.4.4, `swift-tools-version` 6.4, Swift 6 language mode and the approachable concurrency settings of a new Xcode 27 project in every target, `defaultIsolation(MainActor.self)` for the app target, Observation instead of Combine, Swift Testing instead of XCTest. The app runs on macOS 27.3 or later, and `make bundle` stamps it with the installed SDK, which decides how AppKit draws its controls. Check the stamp after a build:
 
 ```sh
 otool -l build/ImperatorIsland.app/Contents/MacOS/ImperatorIsland | awk '/LC_BUILD_VERSION/,/^$/' | grep -E "minos|sdk"
@@ -149,7 +149,7 @@ swift test
 
 The suite covers the store reader against a fixture database with the real schema, the plist decode, the queue and history rules, the layout and hit shapes, the gesture and monitor rules, the Clear all sequence and the delete transaction, the menu bar glyph, release version comparison and the one time settings migration. The store is read into memory, never copied to disk, and a test compares that reading with SQLite's own. The live store is not read in tests: it needs Full Disk Access, which a test process has no business holding.
 
-Probe flags drive the island without a mouse. They exist only in a build made with `make bundle PROBES=1`, never in a release: `--samples` loads twenty made-up notifications in memory (`--samples 10` loads ten), `--gallery` opens a window with twenty banners, `--settings` opens Settings, `--panel` opens the menu bar panel, and `--probe-overlap`, `--probe-list`, `--probe-rows`, `--probe-morph`, `--probe-store` and `--probe-pill-height` run one scenario and exit. `--probe-swipe` holds four rows in four swipe states, `--probe-swipe-live` reports where the rows are and how far each is swiped, and `--probe-clear-row` clears the second row as a full swipe does. `--probe-clear` clears the real Notification Center, so use it with care.
+Probe flags drive the island without a mouse. They exist only in a build made with `make bundle PROBES=1`, never in a release: `--samples` loads twenty made-up notifications in memory (`--samples 10` loads ten), `--gallery` opens a window with twenty banners, `--settings` opens Settings, `--panel` opens the menu bar panel, and `--probe-overlap`, `--probe-list`, `--probe-rows`, `--probe-morph`, `--probe-store` and `--probe-pill-height` run one scenario and exit. `--probe-swipe` holds four rows in four swipe states, `--probe-swipe-live` reports where the rows are and how far each is swiped, and `--probe-clear-row` clears the second row as a full swipe does. `--probe-press` takes the sender's bundle identifier, its name and the notification's id in Notification Center, opens that notification the way a click does, and exits. `--probe-clear` clears the real Notification Center, so use it with care.
 
 ## Known limits
 
