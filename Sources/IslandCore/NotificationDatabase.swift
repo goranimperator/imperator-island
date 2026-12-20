@@ -357,10 +357,6 @@ public struct NotificationDatabase: Sendable {
         try withSnapshot { try $0.recordCount() }
     }
 
-    public func schemaSummary() throws -> [(table: String, rows: Int)] {
-        try withSnapshot { try $0.schemaSummary() }
-    }
-
     public func fetch(after recordID: Int64, limit: Int = 200) throws -> [IslandNotification] {
         try fetchPage(after: recordID, limit: limit).items
     }

@@ -1,7 +1,6 @@
 import Foundation
 import SQLite3
 import Testing
-@testable import IslandCore
 
 /// A store the way the daemon keeps it: in WAL mode, with the writing connection left open.
 /// The newest rows are then in `db-wal` and not in `db`, which the plain fixtures cannot show.

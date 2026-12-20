@@ -1,4 +1,3 @@
-import IslandCore
 import SwiftUI
 
 struct SettingsView: View {

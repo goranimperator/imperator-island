@@ -1,5 +1,4 @@
 import AppKit
-import IslandCore
 
 /// Full Disk Access is what macOS requires before any app may read the notification
 /// store. There is no way to trigger the prompt from code: the app detects the
