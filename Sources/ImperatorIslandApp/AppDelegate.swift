@@ -23,6 +23,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settingsWindow: NSWindow?
     private var repeats = RepeatFilter()
     private var presence: ScreenPresence?
+    private var screenVisible = true
+    let forwarder = Forwarder.shared
     private var activationToken: NSObjectProtocol?
     var lastSyntheticID: Int64 = 0
     /// Published to the reader, which checks these ids against the store after every
@@ -78,6 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItemController = StatusItemController(app: self)
         presence = ScreenPresence { [weak self] visible in
             self?.logger.notice("screen \(visible ? "in sight" : "out of sight", privacy: .public), \(self?.model?.pendingCount ?? 0) waiting")
+            self?.screenVisible = visible
             self?.model?.setPaused(!visible)
         }
         AccessibilityAccess.shared.start()
@@ -87,6 +90,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #if PROBES
         runProbes(model: model)
         #endif
+    }
+
+    /// Nobody is looking at the Mac: the screen is locked or asleep, or nothing has been
+    /// touched for a while.
+    var isAway: Bool {
+        if !screenVisible { return true }
+        let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+        return idle >= ForwardPolicy.idleAwaySeconds
     }
 
     private func queueChanged() {
@@ -193,6 +204,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func ingest(_ notification: IslandNotification) {
         if notification.bundleIdentifier == Bundle.main.bundleIdentifier { return }
+        // What was sent to the phone comes back here as a Messages notification: it is
+        // neither shown nor sent again.
+        if forwarder.isEcho(notification) {
+            logger.info("skip \(notification.id): a forwarded text coming back")
+            return
+        }
+        forwarder.handle(notification, appName: AppIcons.name(for: notification.bundleIdentifier), isAway: isAway)
         // The sender is already in front of the user, so the notification has been
         // seen. Showing it would put the island in the way of the app that just took
         // the screen.

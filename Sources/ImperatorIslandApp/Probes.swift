@@ -112,6 +112,9 @@ extension AppDelegate {
                 fflush(stdout)
             }
         }
+        if arguments.contains("--probe-forward") {
+            runForwardProbe()
+        }
         if arguments.contains("--probe-swipe") {
             runSwipeProbe(live: arguments.contains("--probe-swipe-live"))
         }
@@ -251,6 +254,46 @@ extension AppDelegate {
             print("SWIPE states set")
             fflush(stdout)
             try? await Task.sleep(for: .seconds(40))
+            exit(0)
+        }
+    }
+
+    /// Sends one real iMessage to the user's own Apple Account through the whole path: the
+    /// policy, the queue, the sender and Messages. It uses its own settings domain, so the
+    /// real settings are never touched, and it checks that the text coming back is
+    /// recognised as an echo. The notification's body must not be in what is sent.
+    func runForwardProbe() {
+        Task { @MainActor in
+            let suite = AppIdentity.bundleIdentifier + ".probe"
+            let defaults = UserDefaults(suiteName: suite) ?? .standard
+            defaults.removePersistentDomain(forName: suite)
+            let forwarder = Forwarder(defaults: defaults)
+            forwarder.settings.isEnabled = true
+            forwarder.settings.set("com.apple.mail", chosen: true)
+            forwarder.settings.onlyWhenAway = false
+            forwarder.settings.content = .titleOnly
+            let notification = probeNotification(
+                bundleIdentifier: "com.apple.mail",
+                title: "Imperator forward probe",
+                body: "private body that must stay on this Mac"
+            )
+            forwarder.handle(notification, appName: "Mail", isAway: false)
+            for _ in 0..<600 {
+                try? await Task.sleep(for: .milliseconds(100))
+                if forwarder.status != .idle { break }
+            }
+            print("FORWARD status \(forwarder.status)")
+            let comingBack = IslandNotification(
+                id: -1, bundleIdentifier: "com.apple.MobileSMS", title: "Me", subtitle: "",
+                body: "Mail: Imperator forward probe", deliveredAt: .now
+            )
+            print("FORWARD echo \(forwarder.isEcho(comingBack))")
+            let other = IslandNotification(
+                id: -2, bundleIdentifier: "com.apple.MobileSMS", title: "Anna", subtitle: "",
+                body: "Dinner tonight?", deliveredAt: .now
+            )
+            print("FORWARD other \(forwarder.isEcho(other))")
+            fflush(stdout)
             exit(0)
         }
     }

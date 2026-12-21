@@ -27,7 +27,10 @@ SIGN_IDENTITY ?= Imperator Dev
 PROBE_FLAGS = $(if $(PROBES),-Xswiftc -DPROBES)
 # The hardened runtime keeps other programs from loading their code into this one, which
 # would then read everything that Full Disk Access opens.
-CODESIGN      = codesign --force --options runtime --sign "$(SIGN_IDENTITY)"
+# The one entitlement: with the hardened runtime on, macOS blocks Apple events unless the
+# app has it, and sending a notification to the iPhone is one Apple event to Messages.
+ENTITLEMENTS  = Resources/ImperatorIsland.entitlements
+CODESIGN      = codesign --force --options runtime --entitlements $(ENTITLEMENTS) --sign "$(SIGN_IDENTITY)"
 
 NOTES ?= Imperator Island shows incoming notifications as a pill that grows out of the \
 menu bar, with the whole list one gesture away. When another app comes to the front, \

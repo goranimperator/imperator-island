@@ -26,6 +26,8 @@
 	<string>27.3</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Imperator Island controls Messages to send the notifications you choose to your own iPhone.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>

@@ -42,6 +42,9 @@ struct SettingsView: View {
                 }
             }
 
+            section("Send to iPhone") {
+                ForwardRows()
+            }
             section("General") {
                 LoginItemRow()
             }

@@ -18,8 +18,9 @@ Download the zip from Releases, unpack it and move `Imperator Island.app` to `/A
 - **Full Disk Access**, to read the notification store. See below for why there is no other way. Required.
 - **Accessibility**, so a click opens the exact chat or message and not only the app. Optional: without it the app still opens, and a link in the notification is still followed.
 - **Notifications**, asked once, and only when an update is found, to announce it.
+- **Automation for Messages**, asked once, and only when you switch on Send to iPhone. It lets the app send one iMessage to your own Apple Account.
 
-The update check is the only network request the app makes. It asks GitHub for the latest release once a day, sends nothing but the app name and version, and can be switched off in Settings. Nothing you are notified about leaves the Mac.
+The update check is the one request the app makes itself. It asks GitHub for the latest release once a day, sends nothing but the app name and version, and can be switched off in Settings. Send to iPhone, which is off until you turn it on, asks Messages to send an iMessage to your own Apple Account; that goes through Apple's iMessage service and nowhere else. Nothing you are notified about leaves the Mac unless you switch that on and choose the app.
 
 Grant the two permissions after the first launch:
 
@@ -74,6 +75,15 @@ Every banner and row is real Liquid Glass, 356 points wide, in the background ch
 - The list is as tall as the Max notifications in list setting, or as its rows if they are fewer, and scrolls past that. Rows fade out in the 12 points above Clear all, which floats over the bottom of the list.
 - The island answers two private AppKit questions (`_hasActiveAppearance`, `_hasActiveAppearanceIgnoringKeyFocus`) so its glass stays lit with another app in front. If a macOS update stops AppKit asking, the glass looks frosted and nothing else breaks.
 
+## Send to iPhone
+
+Switch it on in Settings and choose the apps. Each new notification from a chosen app is sent as an iMessage from this Mac to your own Apple Account, and your iPhone shows it as a Messages notification, with no extra app and no account at anyone but Apple. It needs iMessage signed in on the Mac and the same Apple Account on the iPhone, and both online. The Mac and iPhone do not have to be on the same Wi-Fi, and Bluetooth is not used.
+
+- The message starts with the app's name, for example `Mail: Quote for Q1`. By default only the headline is sent and the text stays on the Mac.
+- A message to yourself arrives on every device, this Mac included. The app remembers what it sent for five minutes and drops that copy, so it is neither shown in the island nor sent again.
+- The iPhone shows the message in the Messages thread with yourself, so the iPhone's own Messages settings (notification previews, Focus) decide what is visible.
+- The first send makes macOS ask whether Imperator Island may control Messages. The answer is in System Settings, Privacy & Security, Automation.
+
 ## Clear all
 
 The Clear all button in the list clears at once, with no question first, and it cannot be undone. It clears the whole notification centre, not just the rows the island is holding.
@@ -85,12 +95,13 @@ The Clear all button in the list clears at once, with no question first, and it 
 
 ## Settings
 
-One page, no tabs, in four sections.
+One page, no tabs, in five sections.
 
 - **Display.**
   - Background: Glass (default), Dark glass, Frost or Dark frost. Glass is clear Liquid Glass, tinted darker as the Liquid Glass slider in System Settings, Appearance moves toward Tinted. Dark glass is the same clear glass with a thin black fill under it and does not follow the slider. Frost is frosted glass, and Dark frost is frosted glass over a darker fill. It applies to the banner, the rows and Clear all at once.
   - Keep on screen in seconds: 1, 2, 3, 4 or 5.
   - Max notifications in list: 4, 6, 8, 10 or 12 (default 8). A change applies the next time the list opens.
+- **Send to iPhone.** Off by default. Choose what to send (title and text, title only, or the app name only), whether to send only while you are away (a locked or sleeping Mac, or two minutes without the keyboard or mouse), and which apps. Only the apps you switch on are sent, and nothing older than two minutes. A test button sends one line.
 - **General.** Open at Login, the same login item as the switch in the menu bar panel.
 - **Setup.**
   - Try it: a test notification.
