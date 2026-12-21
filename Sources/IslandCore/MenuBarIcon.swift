@@ -1,5 +1,8 @@
 import AppKit
 
+/// Drawn rather than an SF Symbol: this is the app's own mark, in the menu bar and the
+/// panel header, and it has to read as this app at a glance (brandbook 8.1). The nearest
+/// symbol, `capsule`, would make it look like a plain shape (D-88, Goran 2026-12-21).
 public enum MenuBarIcon {
     /// The brandbook badge: an 8 pt dot in badge red, bottom right of the status item.
     public static let badgeDiameter: CGFloat = 8
