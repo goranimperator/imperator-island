@@ -168,7 +168,7 @@ enum ProcessRunner {
 
     static func run(_ path: String, _ arguments: [String], timeout: TimeInterval = 10) -> (status: Int32, output: String) {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: path)
+        process.executableURL = URL(filePath: path, directoryHint: .checkFileSystem)
         process.arguments = arguments
         let pipe = Pipe()
         process.standardOutput = pipe

@@ -34,7 +34,7 @@ public final class StoreFileWatcher: @unchecked Sendable {
         self.queue = queue
         self.onChange = onChange
         self.folder = databaseURL.deletingLastPathComponent()
-        self.files = [databaseURL, URL(fileURLWithPath: databaseURL.path + "-wal")]
+        self.files = [databaseURL, URL(filePath: databaseURL.fileSystemPath + "-wal", directoryHint: .checkFileSystem)]
     }
 
     deinit { stop() }
@@ -99,7 +99,7 @@ public final class StoreFileWatcher: @unchecked Sendable {
 
     private func inode(of url: URL) -> UInt64? {
         var info = stat()
-        return stat(url.path, &info) == 0 ? info.st_ino : nil
+        return stat(url.fileSystemPath, &info) == 0 ? info.st_ino : nil
     }
 
     private func open(
@@ -107,7 +107,7 @@ public final class StoreFileWatcher: @unchecked Sendable {
         events: DispatchSource.FileSystemEvent,
         handler: @escaping @Sendable (DispatchSource.FileSystemEvent) -> Void
     ) -> OpenFile? {
-        let descriptor = Darwin.open(url.path, O_EVTONLY | O_CLOEXEC)
+        let descriptor = Darwin.open(url.fileSystemPath, O_EVTONLY | O_CLOEXEC)
         guard descriptor >= 0 else { return nil }
         var info = stat()
         fstat(descriptor, &info)

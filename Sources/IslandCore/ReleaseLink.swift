@@ -19,9 +19,9 @@ public enum ReleaseLink {
     /// A page of the repo's releases on github.com over HTTPS, and nothing else: not
     /// another host, not another repo, not a path outside the releases.
     public static func isReleasePage(_ url: URL, repo: String) -> Bool {
-        guard url.scheme == "https", url.host?.lowercased() == "github.com",
+        guard url.scheme == "https", url.host(percentEncoded: false)?.lowercased() == "github.com",
               url.port == nil, url.user == nil, url.password == nil else { return false }
         let prefix = "/\(repo)/releases"
-        return url.path == prefix || url.path.hasPrefix(prefix + "/")
+        return url.fileSystemPath == prefix || url.fileSystemPath.hasPrefix(prefix + "/")
     }
 }

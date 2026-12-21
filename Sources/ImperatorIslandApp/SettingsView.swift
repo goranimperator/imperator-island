@@ -151,7 +151,7 @@ struct SettingsView: View {
             }
             .padding(.horizontal, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.06)))
+            .background { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.06)) }
         }
     }
 }

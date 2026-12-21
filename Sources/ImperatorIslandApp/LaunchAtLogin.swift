@@ -79,7 +79,7 @@ struct LaunchAtLoginToggle: View {
             Text("Open at Login")
                 .font(.caption)
             // A binding with an action, never onChange: a click is the only write.
-            Toggle("", isOn: Binding(get: { isOn }, set: { login.set($0) }))
+            Toggle("Open at Login", isOn: Binding(get: { isOn }, set: { login.set($0) }))
                 .toggleStyle(.switch)
                 .scaleEffect(0.55, anchor: .leading)
                 .tint(AppColors.brand)
@@ -103,7 +103,7 @@ struct LoginItemRow: View {
                 .font(.system(size: 13))
             Spacer()
             // A binding with an action, never onChange: a click is the only write.
-            Toggle("", isOn: Binding(get: { isOn }, set: { login.set($0) }))
+            Toggle("Open at Login", isOn: Binding(get: { isOn }, set: { login.set($0) }))
                 .toggleStyle(.switch)
                 .scaleEffect(0.55, anchor: .trailing)
                 .tint(AppColors.brand)

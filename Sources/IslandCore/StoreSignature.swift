@@ -29,8 +29,8 @@ public struct StoreSignature: Equatable, Sendable {
 
     /// Nil when there is no store at the path, or none this process may look at.
     public init?(of databaseURL: URL) {
-        guard let database = File(path: databaseURL.path) else { return nil }
+        guard let database = File(path: databaseURL.fileSystemPath) else { return nil }
         self.database = database
-        self.log = File(path: databaseURL.path + "-wal")
+        self.log = File(path: databaseURL.fileSystemPath + "-wal")
     }
 }

@@ -24,8 +24,8 @@ public struct NotificationDatabase: Sendable {
     public static var candidateURLs: [URL] {
         [
             FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent("Library/Group Containers/group.com.apple.usernoted/db2", isDirectory: true)
-                .appendingPathComponent("db")
+                .appending(path: "Library/Group Containers/group.com.apple.usernoted/db2", directoryHint: .isDirectory)
+                .appending(path: "db", directoryHint: .checkFileSystem)
         ]
     }
 
@@ -40,10 +40,10 @@ public struct NotificationDatabase: Sendable {
     /// the system moved it, the other means Full Disk Access is missing.
     public static func resolve(candidates: [URL] = candidateURLs) -> Location {
         for url in candidates {
-            if FileManager.default.fileExists(atPath: url.path) {
+            if FileManager.default.fileExists(atPath: url.fileSystemPath) {
                 return .found(NotificationDatabase(databaseURL: url))
             }
-            let parent = url.deletingLastPathComponent().path
+            let parent = url.deletingLastPathComponent().fileSystemPath
             do {
                 _ = try FileManager.default.contentsOfDirectory(atPath: parent)
             } catch {
@@ -412,7 +412,7 @@ public struct NotificationDatabase: Sendable {
     public func deleteAllRecords() throws {
         var handle: OpaquePointer?
         let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX
-        guard sqlite3_open_v2(databaseURL.path, &handle, flags, nil) == SQLITE_OK, let store = handle else {
+        guard sqlite3_open_v2(databaseURL.fileSystemPath, &handle, flags, nil) == SQLITE_OK, let store = handle else {
             let message = handle.map { String(cString: sqlite3_errmsg($0)) } ?? "could not open the store"
             if let handle { sqlite3_close(handle) }
             throw AccessError.unreadable(message)
@@ -562,14 +562,14 @@ public struct NotificationDatabase: Sendable {
     /// cleared. So the files are looked at before and after, and a copy that was written into
     /// is made again.
     private func makeSnapshot() throws -> Data {
-        let log = URL(fileURLWithPath: databaseURL.path + "-wal")
+        let log = URL(filePath: databaseURL.fileSystemPath + "-wal", directoryHint: .checkFileSystem)
         do {
             for _ in 0..<Self.copyAttempts {
                 let before = StoreSignature(of: databaseURL)
                 let kept = before.flatMap { imageCache.image(for: $0.database) }
                 let copied = Result {
                     let database = try kept ?? readFile(databaseURL)
-                    let hasLog = FileManager.default.fileExists(atPath: log.path)
+                    let hasLog = FileManager.default.fileExists(atPath: log.fileSystemPath)
                     return (database, hasLog ? try readFile(log) : Data())
                 }
                 if before == StoreSignature(of: databaseURL) {
@@ -591,7 +591,7 @@ public struct NotificationDatabase: Sendable {
     /// the copy there when they were killed halfway. It holds the text of notifications, so
     /// it is deleted.
     public static func removeOldCopies(in folder: URL = FileManager.default.temporaryDirectory) {
-        try? FileManager.default.removeItem(at: folder.appendingPathComponent("ImperatorIslandStore", isDirectory: true))
+        try? FileManager.default.removeItem(at: folder.appending(path: "ImperatorIslandStore", directoryHint: .isDirectory))
     }
 
     private static let copyAttempts = 5

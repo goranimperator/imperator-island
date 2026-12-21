@@ -37,7 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // and the product name in Activity Monitor and the logs.
         NSApp.appearance = NSAppearance(named: .darkAqua)
         UserDefaults.standard.set(0, forKey: "AppleAccentColor")
-        ProcessInfo.processInfo.setValue(AppIdentity.name, forKey: "processName")
+        ProcessInfo.processInfo.processName = AppIdentity.name
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {

@@ -62,7 +62,7 @@ enum AppIcons {
 
     static func image(forApplicationAt url: URL) -> NSImage {
         // Cryptex apps return a generic icon unless the symlink is resolved first.
-        let resolved = url.resolvingSymlinksInPath().path
+        let resolved = url.resolvingSymlinksInPath().fileSystemPath
         return NSWorkspace.shared.icon(forFile: resolved)
     }
 

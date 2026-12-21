@@ -136,8 +136,8 @@ extension AppDelegate {
             case .found(let store):
                 rows = (try? store.withSnapshot { snapshot in
                     let schema = try snapshot.schemaSummary().map { "\($0.table)=\($0.rows)" }.joined(separator: " ")
-                    return "\(store.databaseURL.path) count \(try snapshot.recordCount()) newest \(try snapshot.maxRecordID()) tables [\(schema)]"
-                }) ?? "\(store.databaseURL.path) unreadable"
+                    return "\(store.databaseURL.fileSystemPath) count \(try snapshot.recordCount()) newest \(try snapshot.maxRecordID()) tables [\(schema)]"
+                }) ?? "\(store.databaseURL.fileSystemPath) unreadable"
             case .permissionDenied(let path):
                 rows = "permission denied at \(path)"
             case .missing:

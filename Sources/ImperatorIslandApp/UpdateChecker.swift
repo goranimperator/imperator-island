@@ -206,7 +206,7 @@ struct UpdateRows: View {
                 Text("Check for updates")
                     .font(.system(size: 13))
                 Spacer()
-                Toggle("", isOn: $checkForUpdates)
+                Toggle("Check for updates", isOn: $checkForUpdates)
                     .toggleStyle(.switch)
                     .scaleEffect(0.55, anchor: .trailing)
                     .tint(AppColors.brand)

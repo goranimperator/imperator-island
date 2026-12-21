@@ -523,7 +523,7 @@ nonisolated final class NotificationWatcher: @unchecked Sendable {
     private static func state(for error: Error, at url: URL) -> State {
         switch error {
         case NotificationDatabase.AccessError.permissionDenied:
-            return .permissionDenied(url.deletingLastPathComponent().path)
+            return .permissionDenied(url.deletingLastPathComponent().fileSystemPath)
         case NotificationDatabase.AccessError.missing:
             return .missing
         case NotificationDatabase.AccessError.unreadable(let message):
