@@ -3,7 +3,7 @@ import Testing
 
 @Suite("Island background")
 struct IslandBackgroundTests {
-    @Test("Glass is the default and the three choices keep their stored names")
+    @Test("Glass is the default and the four choices keep their stored names")
     func choices() {
         #expect(IslandBackground.default == .glass)
         #expect(IslandBackground.allCases.map(\.rawValue) == ["glass", "darkGlass", "frost", "darkFrost"])
@@ -18,7 +18,7 @@ struct IslandBackgroundTests {
         #expect(IslandBackground.resolve("tinted") == .glass)
     }
 
-    @Test("Only Dark frost has a dark fill")
+    @Test("Only the two dark choices have a dark fill")
     func fill() {
         #expect(IslandBackground.glass.fillOpacity == 0)
         #expect(IslandBackground.frost.fillOpacity == 0)

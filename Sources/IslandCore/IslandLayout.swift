@@ -1,5 +1,4 @@
-import AppKit
-import Foundation
+import CoreGraphics
 
 /// Geometry that depends on the text being shown. The controller measures the real
 /// banner; every banner and every list row share one width.
@@ -28,6 +27,8 @@ public enum IslandLayout {
     public static let queueRowHeight: CGFloat = 56
     /// Air between two notification capsules in the list.
     public static let rowSpacing: CGFloat = 6
+    /// From the top of one row to the top of the next.
+    public static let rowPitch: CGFloat = queueRowHeight + rowSpacing
     /// The line height of the 12 pt semibold Clear all label, in points.
     private static let clearAllLineHeight: CGFloat = 15
     /// The Clear all button's height: one 12 pt line of text with the banner padding above
@@ -54,6 +55,21 @@ public enum IslandLayout {
     public static func maxListHeight(visibleRows rows: Int) -> CGFloat {
         let count = CGFloat(max(1, rows))
         return count * queueRowHeight + (count - 1) * rowSpacing + clearAllBand + clearAllGap
+    }
+
+    /// The row a point is on, counted from the top of the first one. Nil between two rows and
+    /// past the last.
+    public static func rowIndex(at y: CGFloat, count: Int) -> Int? {
+        guard y >= 0, y < CGFloat(count) * rowPitch else { return nil }
+        let index = Int(y / rowPitch)
+        return y - CGFloat(index) * rowPitch < queueRowHeight ? index : nil
+    }
+
+    /// Whether the view has got to a row, or to the place under it, from the row's top edge
+    /// counted from the top of the view. A row above the view counts too: a long scroll can
+    /// jump past one, and VoiceOver would miss it.
+    public static func isReached(rowTop: CGFloat, viewHeight: CGFloat) -> Bool {
+        rowTop < viewHeight + rowPitch
     }
 
     /// A list row has the banner's icon and corner, and its own paddings.

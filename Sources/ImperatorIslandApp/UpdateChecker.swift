@@ -22,26 +22,17 @@ import UserNotifications
 final class UpdateChecker: NSObject {
     static let shared = UpdateChecker()
 
-    struct Release: Equatable {
-        let version: String
-        let page: URL
-    }
-
     enum Status: Equatable {
         case idle
         case checking
-        case upToDate
-        case noRelease
-        case failed
-        case rateLimited
-        case available(Release)
+        case answered(ReleaseAnswer)
     }
 
     private(set) var status: Status = .idle
 
     /// The newer release, if there is one.
-    var available: Release? {
-        if case .available(let release) = status { return release }
+    var available: NewerRelease? {
+        if case .answered(.newer(let release)) = status { return release }
         return nil
     }
 
@@ -51,17 +42,25 @@ final class UpdateChecker: NSObject {
     private static let userAgentName = "Imperator-Island"
 
     static let enabledKey = "checkForUpdates"
-    private static let lastCheckKey = "lastUpdateCheck"
+    static let lastCheckKey = "lastUpdateCheck"
     private static let notifiedKey = "notifiedUpdateVersion"
+    static let knownVersionKey = "knownUpdateVersion"
+    static let knownPageKey = "knownUpdatePage"
     private static let interval: TimeInterval = 24 * 60 * 60
     private static let latestURL = URL(string: "https://api.github.com/repos/\(repoSlug)/releases/latest")!
 
     @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        super.init()
+    }
 
     /// On by default; read through `object(forKey:)` because `bool(forKey:)` reports an
     /// unset key as false.
     var isEnabled: Bool {
-        UserDefaults.standard.object(forKey: Self.enabledKey) as? Bool ?? true
+        defaults.object(forKey: Self.enabledKey) as? Bool ?? true
     }
 
     static var currentVersion: String {
@@ -70,6 +69,7 @@ final class UpdateChecker: NSObject {
 
     func start() {
         UNUserNotificationCenter.current().delegate = self
+        restoreKnownRelease()
         // An hourly tick that only checks once a day has passed, so a Mac that slept
         // through the 24-hour mark still checks soon after it wakes, and a failed check
         // is retried within the hour.
@@ -77,13 +77,19 @@ final class UpdateChecker: NSObject {
         timer = Timer.scheduledTimer(withTimeInterval: 60 * 60, repeats: true) { _ in
             Task { @MainActor in UpdateChecker.shared.checkIfDue() }
         }
+        timer?.tolerance = 5 * 60
         checkIfDue()
     }
 
+    /// A day has passed since the last check, or that check lies ahead: a clock that was wrong
+    /// would otherwise stop the check until it caught up.
+    var isDue: Bool {
+        let elapsed = Date().timeIntervalSince1970 - defaults.double(forKey: Self.lastCheckKey)
+        return isEnabled && !(0..<Self.interval).contains(elapsed)
+    }
+
     func checkIfDue() {
-        guard isEnabled else { return }
-        let last = UserDefaults.standard.double(forKey: Self.lastCheckKey)
-        guard Date().timeIntervalSince1970 - last >= Self.interval else { return }
+        guard isDue else { return }
         Task { await check() }
     }
 
@@ -91,51 +97,52 @@ final class UpdateChecker: NSObject {
     /// request and so runs even with the daily check switched off.
     func check() async {
         guard status != .checking else { return }
+        let known = available
         status = .checking
+        let answer = await askGitHub()
+        if answer.countsAsChecked {
+            defaults.set(Date().timeIntervalSince1970, forKey: Self.lastCheckKey)
+        }
+        switch answer {
+        case .newer(let release):
+            status = .answered(answer)
+            save(release)
+            await notifyOnce(release)
+        case .upToDate, .noRelease:
+            status = .answered(answer)
+            save(nil)
+        case .rateLimited, .failed:
+            // The release found earlier is still out, so a check without an answer keeps it.
+            status = .answered(known.map(ReleaseAnswer.newer) ?? answer)
+        }
+    }
 
+    private func askGitHub() async -> ReleaseAnswer {
         var request = URLRequest(url: Self.latestURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("\(Self.userAgentName)/\(Self.currentVersion)", forHTTPHeaderField: "User-Agent")
+        guard let (body, response) = try? await URLSession.shared.data(for: request) else { return .failed }
+        return ReleaseAnswer(
+            statusCode: (response as? HTTPURLResponse)?.statusCode,
+            body: body,
+            repo: Self.repoSlug,
+            running: Self.currentVersion
+        )
+    }
 
-        do {
-            let (data, response) = try await URLSession.shared.data(for: request)
-            let code = (response as? HTTPURLResponse)?.statusCode
-            guard code == 200 else {
-                switch code {
-                case 404:
-                    // A real answer, not a failure: it counts toward the daily interval.
-                    UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.lastCheckKey)
-                    status = .noRelease
-                case 403, 429:
-                    // GitHub is limiting this address. Asking again within the hour only
-                    // makes it worse, so this counts toward the daily interval too.
-                    UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.lastCheckKey)
-                    status = .rateLimited
-                default:
-                    status = .failed
-                }
-                return
-            }
-            let latest = try JSONDecoder().decode(LatestRelease.self, from: data)
-            // Only a successful check counts toward the daily interval, so a failure is
-            // retried on the next hourly tick.
-            UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.lastCheckKey)
+    /// Kept between runs, so a relaunch shows the release again without asking.
+    private func save(_ release: NewerRelease?) {
+        defaults.set(release?.version, forKey: Self.knownVersionKey)
+        defaults.set(release?.page.absoluteString, forKey: Self.knownPageKey)
+    }
 
-            guard let version = ReleaseLink.version(fromTag: latest.tagName),
-                  ReleaseLink.isReleasePage(latest.htmlURL, repo: Self.repoSlug) else {
-                status = .failed
-                return
-            }
-            guard ReleaseVersion.isNewer(version, than: Self.currentVersion) else {
-                status = .upToDate
-                return
-            }
-            let release = Release(version: version, page: latest.htmlURL)
-            status = .available(release)
-            await notifyOnce(release)
-        } catch {
-            status = .failed
-        }
+    /// Only while the daily check is on: without it, a release that was taken back would stay.
+    func restoreKnownRelease() {
+        guard isEnabled, let version = defaults.string(forKey: Self.knownVersionKey),
+              let page = defaults.string(forKey: Self.knownPageKey).flatMap(URL.init(string:)) else { return }
+        let answer = ReleaseAnswer(tag: version, page: page, repo: Self.repoSlug, running: Self.currentVersion)
+        guard case .newer = answer else { return save(nil) }
+        status = .answered(answer)
     }
 
     /// Opens a release page of this repo, and nothing else: the link comes from a network
@@ -147,8 +154,8 @@ final class UpdateChecker: NSObject {
 
     /// One notification per version, and the permission question only once there is
     /// something to say.
-    private func notifyOnce(_ release: Release) async {
-        guard UserDefaults.standard.string(forKey: Self.notifiedKey) != release.version else { return }
+    private func notifyOnce(_ release: NewerRelease) async {
+        guard defaults.string(forKey: Self.notifiedKey) != release.version else { return }
         let center = UNUserNotificationCenter.current()
         let granted = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
         guard granted else { return }
@@ -159,7 +166,7 @@ final class UpdateChecker: NSObject {
         content.userInfo = ["url": release.page.absoluteString]
         let request = UNNotificationRequest(identifier: "update-\(release.version)", content: content, trigger: nil)
         try? await center.add(request)
-        UserDefaults.standard.set(release.version, forKey: Self.notifiedKey)
+        defaults.set(release.version, forKey: Self.notifiedKey)
     }
 }
 
@@ -182,17 +189,6 @@ extension UpdateChecker: UNUserNotificationCenterDelegate {
     }
 }
 
-/// The two fields of GitHub's "latest release" response the check uses.
-private nonisolated struct LatestRelease: Decodable {
-    let tagName: String
-    let htmlURL: URL
-
-    enum CodingKeys: String, CodingKey {
-        case tagName = "tag_name"
-        case htmlURL = "html_url"
-    }
-}
-
 /// The Settings window's Updates section, as in Imperator FinderTerminal: the switch, then
 /// the last result with the running version beside Download and Check Now.
 struct UpdateRows: View {
@@ -202,23 +198,12 @@ struct UpdateRows: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Text("Check for updates")
-                    .font(.system(size: 13))
-                Spacer()
-                Toggle("Check for updates", isOn: $checkForUpdates)
-                    .toggleStyle(.switch)
-                    .scaleEffect(0.55, anchor: .trailing)
-                    .tint(AppColors.brand)
-                    .labelsHidden()
-                    .onChange(of: checkForUpdates) { _, on in
-                        if on { checker.checkIfDue() }
-                    }
-            }
-            .frame(height: 16)
-            .padding(.vertical, 10)
+            SwitchRow(title: "Check for updates", isOn: $checkForUpdates)
+                .onChange(of: checkForUpdates) { _, on in
+                    if on { checker.checkIfDue() }
+                }
 
-            Divider().opacity(0.5)
+            RowDivider()
 
             HStack(spacing: 8) {
                 // .secondary, not .tertiary: this line carries the answer the user came
@@ -251,11 +236,11 @@ struct UpdateRows: View {
         switch checker.status {
         case .idle: return "Version \(current)"
         case .checking: return "Checking\u{2026}"
-        case .upToDate: return "Up to date, version \(current)"
-        case .noRelease: return "No release published yet, version \(current)"
-        case .failed: return "Could not check for updates"
-        case .rateLimited: return "GitHub is limiting requests, try again later"
-        case .available(let release): return "Version \(release.version) is available"
+        case .answered(.upToDate): return "Up to date, version \(current)"
+        case .answered(.noRelease): return "No release published yet, version \(current)"
+        case .answered(.failed): return "Could not check for updates"
+        case .answered(.rateLimited): return "GitHub is limiting requests, try again later"
+        case .answered(.newer(let release)): return "Version \(release.version) is available"
         }
     }
 }

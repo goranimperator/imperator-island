@@ -23,23 +23,21 @@ extension IslandController {
 
         // A click anywhere else closes the notification, the way a banner is dismissed.
         // It never opens the app: that is the island's own click.
-        made.append(NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+        made.append(NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
             guard let self, self.model.item != nil || self.model.phase == .expanded else { return }
-            if self.isOverForm(NSEvent.mouseLocation) { return }
-            self.logger.info("dismiss: click outside the island")
-            self.dismissIsland()
-        })
-
-        // A click the panel passes through lands in another app and is invisible to a
-        // local monitor. This one says so, which is the difference between a missed click
-        // and a click the island never saw.
-        made.append(NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] _ in
-            guard let self, self.panel.isVisible, self.model.item != nil else { return }
             let point = NSEvent.mouseLocation
-            guard self.isOverForm(point) else { return }
-            self.hitLogger.notice(
-                "click passed through: \(Int(point.x)),\(Int(point.y)) reached \(self.panel.ignoresMouseEvents ? "the app behind" : "the panel", privacy: .public)"
-            )
+            guard self.isOverForm(point) else {
+                self.logger.info("dismiss: click outside the island")
+                self.dismissIsland()
+                return
+            }
+            // The panel passed this click through, and no local monitor sees it. The line is the
+            // difference between a missed click and a click the island never saw.
+            if event.type == .leftMouseDown, self.panel.isVisible, self.model.item != nil {
+                self.hitLogger.notice(
+                    "click passed through: \(Int(point.x)),\(Int(point.y)) reached \(self.panel.ignoresMouseEvents ? "the app behind" : "the panel", privacy: .public)"
+                )
+            }
         })
 
         // The global monitors never see a click that lands in one of our own windows, so a

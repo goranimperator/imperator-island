@@ -14,13 +14,11 @@ struct NotificationCenterRowsTests {
     }
 
     @Test("The id is read from the bytes of the record")
-    func id() throws {
+    func id() {
         let bytes = withUnsafeBytes(of: wanted.uuid) { Data($0) }
-        let record = try PropertyListSerialization.data(fromPropertyList: ["uuid": bytes], format: .binary, options: 0)
-        #expect(NotificationCenterRows.id(inPlist: record) == wanted)
-        let short = try PropertyListSerialization.data(fromPropertyList: ["uuid": Data([1, 2])], format: .binary, options: 0)
-        #expect(NotificationCenterRows.id(inPlist: short) == nil)
-        #expect(NotificationCenterRows.id(inPlist: Data([0])) == nil)
+        #expect(NotificationCenterRows.id(inRecord: ["uuid": bytes]) == wanted)
+        #expect(NotificationCenterRows.id(inRecord: ["uuid": Data([1, 2])]) == nil)
+        #expect(NotificationCenterRows.id(inRecord: [:]) == nil)
     }
 
     @Test("A row of its own is pressed, whatever the case of its id")

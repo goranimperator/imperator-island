@@ -1,3 +1,4 @@
+import IslandCore
 import SwiftUI
 
 struct SettingsView: View {
@@ -32,11 +33,11 @@ struct SettingsView: View {
                 choiceRow("Background", note: "\"Glass\" follows the Liquid Glass setting in Appearance. The dark choices add a dark fill.") {
                     BackgroundChoices()
                 }
-                rowDivider
+                RowDivider()
                 choiceRow("Keep on screen in seconds", note: "Seconds before the banner collapses. An open list stays open.") {
                     SecondsChoices()
                 }
-                rowDivider
+                RowDivider()
                 choiceRow("Max notifications in list", note: "Pills shown at once. With more, the list scrolls.") {
                     VisibleRowsChoices()
                 }
@@ -48,9 +49,9 @@ struct SettingsView: View {
 
             section("Setup") {
                 tryItRow
-                rowDivider
+                RowDivider()
                 accessRow
-                rowDivider
+                RowDivider()
                 nativeBannersRow
             }
 
@@ -83,7 +84,7 @@ struct SettingsView: View {
             if !app.state.isReady {
                 note("Reading notifications needs Full Disk Access. Add Imperator Island with + there. If macOS quits the app, open it again.")
                 HStack(spacing: 8) {
-                    ActionButton(title: "Open Privacy & Security") { app.openFullDiskAccess() }
+                    ActionButton(title: "Open Privacy & Security") { SystemSettings.open(.fullDiskAccess) }
                     ActionButton(title: "Check again") { app.checkAccessAgain() }
                 }
             }
@@ -101,7 +102,7 @@ struct SettingsView: View {
             Text("Native banners")
                 .font(.system(size: 13))
             note("Turn on Do Not Disturb to stop the macOS banners. The island still shows every notification. For one app, switch off Desktop in its Notifications settings. Keep Allow notifications and Notification Center on, or the island gets nothing.")
-            ActionButton(title: "Open Notifications settings") { app.openNotificationSettings() }
+            ActionButton(title: "Open Notifications settings") { SystemSettings.open(.notifications) }
         }
         .padding(.vertical, 10)
     }
@@ -136,10 +137,6 @@ struct SettingsView: View {
     }
 
     // MARK: Sections
-
-    private var rowDivider: some View {
-        Divider().opacity(0.5)
-    }
 
     /// A 13pt semibold title above one rounded card of rows.
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {

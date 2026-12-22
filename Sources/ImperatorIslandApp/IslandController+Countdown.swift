@@ -5,9 +5,9 @@ import os
 
 @MainActor
 extension IslandController {
-    /// The island closes itself after the chosen number of seconds. The timer only
-    /// runs while the pill is collapsed: a list the user asked for stays until it is
-    /// dismissed, and starts its countdown again if it is collapsed by hand.
+    /// The island closes itself after the chosen number of seconds. The timer only runs for
+    /// a banner: a list the user asked for stays until it is dismissed, or until an arrival
+    /// takes over the empty one.
     func scheduleCollapse() {
         cancelCollapse()
         guard model.phase == .collapsed else { return }

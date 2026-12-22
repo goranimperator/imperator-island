@@ -93,8 +93,15 @@ private extension View {
     }
 }
 
-/// The headline of a banner or a row, with its age at the right. The age is read again
-/// every half minute, so a list left open does not keep a stale one.
+/// The age on screen and the one VoiceOver says are read again every half minute, so a list
+/// left open does not keep a stale one. Counted from the delivery, so "1m ago" comes on time.
+private extension TimelineSchedule where Self == PeriodicTimelineSchedule {
+    static func age(of item: IslandModel.Item) -> PeriodicTimelineSchedule {
+        .periodic(from: item.notification.deliveredAt, by: 30)
+    }
+}
+
+/// The headline of a banner or a row, with its age at the right.
 private struct BannerHeadline: View {
     let item: IslandModel.Item
     let fontSize: CGFloat
@@ -107,7 +114,7 @@ private struct BannerHeadline: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: 4)
-            TimelineView(.periodic(from: .now, by: 30)) { context in
+            TimelineView(.age(of: item)) { context in
                 Text(verbatim: RelativeAge.label(from: item.notification.deliveredAt, now: context.date))
                     .font(.system(size: 11))
                     .foregroundStyle(Color.white.opacity(0.6))
@@ -120,11 +127,21 @@ private struct BannerHeadline: View {
 
 /// What VoiceOver says for a banner or a row: who sent it, the headline, the text and how
 /// old it is, in one phrase.
-private extension IslandModel.Item {
-    var spokenLabel: String {
-        [appName, headline == appName ? "" : headline, detail, RelativeAge.label(from: notification.deliveredAt)]
+extension IslandModel.Item {
+    func spokenLabel(now: Date) -> String {
+        [appName, headline == appName ? "" : headline, detail, RelativeAge.label(from: notification.deliveredAt, now: now)]
             .filter { !$0.isEmpty }
             .joined(separator: ", ")
+    }
+}
+
+private extension View {
+    /// One element for VoiceOver, whatever is inside it.
+    func spoken(as item: IslandModel.Item) -> some View {
+        TimelineView(.age(of: item)) { context in
+            accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(verbatim: item.spokenLabel(now: context.date)))
+        }
     }
 }
 
@@ -184,12 +201,12 @@ struct IslandContent: View {
                 // SwiftUI gesture: SwiftUI can coalesce the two clicks of a double
                 // click into one tap, and then the list never opens.
                 CollapsedPill(item: item)
-                    .transition(.identity)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Text(verbatim: item.spokenLabel))
+                    .spoken(as: item)
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAction { model.open() }
                     .accessibilityAction(named: Text("Show the list")) { model.expand() }
+                    // Last: `spoken` wraps the banner, and a transition inside it is not seen.
+                    .transition(.identity)
             } else {
                 Color.clear.frame(height: 0)
             }
@@ -215,7 +232,7 @@ struct QueueList: View {
     private var motion: Animation { IslandMotion.animation(reduceMotion: reduceMotion) }
 
     var body: some View {
-        // One read of the rows and of their layout per pass: each of them builds an array.
+        // One read per pass: `rows` builds an array.
         let entries = model.rows
         let layout = model.listLayout
         // The button floats over the bottom of the list. The rows reach under it but are
@@ -256,36 +273,39 @@ struct QueueList: View {
     }
 
     private func rows(entries: [IslandModel.Item], layout: (height: CGFloat, scrolls: Bool)) -> some View {
-        let buttonTop = layout.height + IslandMetrics.topMargin - IslandLayout.clearAllBand
-        return ScrollView(.vertical, showsIndicators: false) {
+        ScrollView(.vertical, showsIndicators: false) {
+            // Not a LazyVStack: it draws no rows at all when many go at once from a list that
+            // is scrolled to its end. `EdgeFadeRow` builds the rows as they come near instead.
             VStack(spacing: IslandLayout.rowSpacing) {
                 ForEach(entries, id: \.id) { row in
-                    QueueRow(item: row, model: model) {
-                        model.openRow(row)
-                    }
-                    .modifier(EdgeFadeRow(
-                        buttonTop: buttonTop,
-                        scrolls: layout.scrolls
-                    ))
-                    .modifier(UnfoldRow(folded: row.id != entries.first?.id && !unfolded))
-                    .transition(
-                        reduceMotion ? AnyTransition.opacity : AnyTransition.asymmetric(
-                            insertion: AnyTransition.move(edge: .top).combined(with: .opacity),
-                            removal: AnyTransition.modifier(
-                                active: CollapseToTop(collapsed: true),
-                                identity: CollapseToTop(collapsed: false)
+                    QueueRow(item: row, model: model)
+                        .modifier(EdgeFadeRow(
+                            buttonTop: model.clearAllTop,
+                            scrolls: layout.scrolls
+                        ))
+                        .modifier(UnfoldRow(folded: row.id != entries.first?.id && !unfolded))
+                        .modifier(SpokenRow(item: row, model: model))
+                        .transition(
+                            reduceMotion ? AnyTransition.opacity : AnyTransition.asymmetric(
+                                insertion: AnyTransition.move(edge: .top).combined(with: .opacity),
+                                removal: AnyTransition.modifier(
+                                    active: CollapseToTop(collapsed: true),
+                                    identity: CollapseToTop(collapsed: false)
+                                )
                             )
                         )
-                    )
                 }
             }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.rowsFrame = $0 }
             // No stagger: every row starts and ends inside the same 0.30 s, so the list
             // never outlasts the morph.
             .animation(motion, value: entries.count)
             .padding(.top, IslandMetrics.topMargin)
-            .padding(.bottom, entries.isEmpty ? 0 : buttonBand)
             .frame(maxWidth: .infinity, alignment: .top)
         }
+        // A margin and not padding: a row that VoiceOver asks for then stops above Clear all,
+        // where it is whole.
+        .contentMargins(.bottom, entries.isEmpty ? 0 : buttonBand, for: .scrollContent)
         .frame(height: layout.height + IslandMetrics.topMargin)
         .coordinateSpace(name: EdgeFadeRow.space)
     }
@@ -367,6 +387,9 @@ private struct EdgeFadeRow: ViewModifier {
     /// A list that fits has nothing to fade: every row stays whole above the button.
     let scrolls: Bool
 
+    /// An empty place of the row's size until the row first comes near: the glass of twenty
+    /// rows at once drops frames when the list opens.
+    @State private var isBuilt = false
     /// The latest top edge, in a box nobody observes: it changes on every scroll frame, and
     /// only a change of the opacity below is worth a redraw.
     private final class Position {
@@ -389,10 +412,14 @@ private struct EdgeFadeRow: ViewModifier {
     private func refresh() {
         let next = updatedOpacity()
         if next != opacity { opacity = next }
+        let viewHeight = buttonTop + IslandLayout.clearAllBand
+        if !isBuilt, IslandLayout.isReached(rowTop: position.minY, viewHeight: viewHeight) { isBuilt = true }
     }
 
     func body(content: Content) -> some View {
-        content
+        ZStack { if isBuilt { content } }
+            .frame(maxWidth: .infinity)
+            .frame(height: IslandLayout.queueRowHeight)
             .opacity(opacity)
             // A row that has faded out must not take clicks.
             .allowsHitTesting(opacity > 0.05)
@@ -405,6 +432,25 @@ private struct EdgeFadeRow: ViewModifier {
             // The list can start to scroll without the row having moved.
             .onChange(of: buttonTop) { refresh() }
             .onChange(of: scrolls) { refresh() }
+    }
+}
+
+/// A row as VoiceOver meets it: an element of its own behind the row. The row itself is none
+/// while it is faded out or not built yet, and VoiceOver would stop at the last row in view.
+private struct SpokenRow: ViewModifier {
+    let item: IslandModel.Item
+    let model: IslandModel
+
+    func body(content: Content) -> some View {
+        content.background {
+            Color.clear
+                .spoken(as: item)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { model.pressRow(item) }
+                .accessibilityAction(named: "Clear") { model.swipeAway(item.id) }
+                // As wide as an open row is, or it would cover the row's Clear.
+                .padding(.trailing, max(0, model.swipeState(for: item.id).reveal))
+        }
     }
 }
 
@@ -445,7 +491,7 @@ private extension View {
 private struct QueueRow: View {
     let item: IslandModel.Item
     let model: IslandModel
-    let action: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Where the last mouse drag had got to, so each step is the difference.
     @State private var lastDragX: CGFloat = 0
 
@@ -459,65 +505,39 @@ private struct QueueRow: View {
             let full = proxy.size.width
             let reveal = min(max(state.reveal, 0), full)
             ZStack(alignment: .leading) {
-                face(state: state, full: full, reveal: reveal)
-                ClearPill(width: max(0, reveal - IslandLayout.rowSwipeGap)) {
-                    clear()
+                face(full: full, reveal: reveal)
+                if state.needsPill {
+                    ClearPill(width: max(0, reveal - IslandLayout.rowSwipeGap), grows: state.isClearing) {
+                        model.swipeAway(item.id)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
                 }
-                .frame(maxWidth: .infinity, alignment: .trailing)
             }
             .frame(width: full, height: IslandLayout.queueRowHeight, alignment: .leading)
         }
         .frame(height: IslandLayout.queueRowHeight)
-        .animation(state.isDragging ? nil : IslandMotion.swipeSpring, value: state.reveal)
-        .simultaneousGesture(mouseSwipe(state: state))
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.rowFrames[item.id] = $0 }
+        .animation(state.isDragging ? nil : IslandMotion.swipe(reduceMotion: reduceMotion), value: state.reveal)
+        // First in line, or a drag that ends on the row or on Clear would be a click there too.
+        .highPriorityGesture(mouseSwipe(state: state))
     }
 
     /// The row as it narrows: laid out at its full width and moved left by the reveal, inside
     /// a frame that is only as wide as what is left, cut to the same rounded shape.
-    private func face(state: RowSwipeState, full: CGFloat, reveal: CGFloat) -> some View {
-        Button(action: { tap(state: state) }) {
-            HStack(spacing: IslandLayout.rowGap) {
-                AppGlyph(bundleIdentifier: item.notification.bundleIdentifier, size: IslandLayout.rowIconSize)
-                VStack(alignment: .leading, spacing: IslandLayout.rowLineSpacing) {
-                    BannerHeadline(item: item, fontSize: 12.5)
-                    if !item.detail.isEmpty {
-                        Text(verbatim: item.detail)
-                            .bannerDetailStyle(lineLimit: 1)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(.horizontal, IslandLayout.rowHorizontalPadding)
-            .frame(width: full, height: IslandLayout.queueRowHeight, alignment: .leading)
-            .offset(x: -reveal)
+    private func face(full: CGFloat, reveal: CGFloat) -> some View {
+        Button(action: { model.pressRow(item) }) {
+            RowFace(item: item)
+                .frame(width: full, height: IslandLayout.queueRowHeight, alignment: .leading)
+                .offset(x: -reveal)
+                // A plain button takes clicks only where its label draws, so not beside the words.
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .frame(width: max(0, full - reveal), height: IslandLayout.queueRowHeight, alignment: .leading)
         .clipShape(shape)
         .modifier(BannerGlass(radius: IslandLayout.rowCorner))
         .contentShape(shape)
-        .accessibilityLabel(Text(verbatim: item.spokenLabel))
-        .accessibilityAction(named: "Clear") { clear() }
-    }
-
-    /// A click on a row that is open closes it, and a click that ends a drag does nothing.
-    private func tap(state: RowSwipeState) {
-        guard !state.justSwiped else { return }
-        if state.isOpen || state.reveal > 1 {
-            withAnimation(IslandMotion.swipeSpring) { state.close() }
-        } else {
-            action()
-        }
-    }
-
-    /// The Clear pill, or the accessibility action: the pill takes the row's whole width and
-    /// the row goes.
-    private func clear() {
-        let width = model.rowFrames[item.id]?.width ?? IslandLayout.bannerWidth
-        model.swipeBegan(item.id)
-        model.swipeMoved(item.id, by: width, at: 0.01)
-        model.swipeEnded(item.id)
+        // `SpokenRow` is the element.
+        .accessibilityHidden(true)
     }
 
     /// The same swipe with a mouse: a sideways drag on the row.
@@ -539,17 +559,44 @@ private struct QueueRow: View {
     }
 }
 
+/// What stands in a row. A view of its own, so a swipe that narrows the row does not build it
+/// again on every step.
+private struct RowFace: View {
+    let item: IslandModel.Item
+
+    var body: some View {
+        HStack(spacing: IslandLayout.rowGap) {
+            AppGlyph(bundleIdentifier: item.notification.bundleIdentifier, size: IslandLayout.rowIconSize)
+            VStack(alignment: .leading, spacing: IslandLayout.rowLineSpacing) {
+                BannerHeadline(item: item, fontSize: 12.5)
+                if !item.detail.isEmpty {
+                    Text(verbatim: item.detail)
+                        .bannerDetailStyle(lineLimit: 1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, IslandLayout.rowHorizontalPadding)
+    }
+}
+
 /// The pill a swipe brings out beside a row. Its own piece of glass, as wide as the swipe
 /// has made room for.
 private struct ClearPill: View {
     let width: CGFloat
+    /// It starts with no width when it comes with a row already on its way out, as when
+    /// VoiceOver clears one. A swipe draws it out itself.
+    let grows: Bool
     let action: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hasAppeared = false
 
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: IslandLayout.rowCorner, style: .continuous)
     }
 
     var body: some View {
+        let width = grows && !hasAppeared ? 0 : width
         Button(action: action) {
             Text("Clear")
                 .font(.system(size: 12.5, weight: .semibold))
@@ -558,6 +605,7 @@ private struct ClearPill: View {
                 .fixedSize()
                 .opacity(min(1, width / 56))
                 .frame(width: width, height: IslandLayout.queueRowHeight)
+                .contentShape(shape)
         }
         .buttonStyle(.plain)
         .frame(width: width, height: IslandLayout.queueRowHeight)
@@ -566,13 +614,17 @@ private struct ClearPill: View {
         .opacity(width > 1 ? 1 : 0)
         .allowsHitTesting(width > 24)
         .accessibilityHidden(width < 8)
+        .onAppear {
+            withAnimation(IslandMotion.swipe(reduceMotion: reduceMotion)) { hasAppeared = true }
+        }
     }
 }
 
 /// The glass of a banner or a row, in the background chosen in Settings (BrandBook section
-/// 24.3): Glass is `.clear` tinted by the system's Liquid Glass slider, Frost is `.regular`,
-/// Dark frost is Frost over a dark fill drawn by SwiftUI inside the shape. A thin lit rim
-/// goes on top of all three, brighter at the top, so the edge reads as light catching glass.
+/// 24.3): Glass is `.clear` tinted by the system's Liquid Glass slider and Frost is
+/// `.regular`. Dark glass and Dark frost are `.clear` and `.regular` over a dark fill drawn by
+/// SwiftUI inside the shape. A thin lit rim goes on top of all four, brighter at the top, so
+/// the edge reads as light catching glass.
 struct BannerGlass: ViewModifier {
     let radius: CGFloat
     @AppStorage(IslandBackground.storageKey) private var storedBackground = IslandBackground.default.rawValue

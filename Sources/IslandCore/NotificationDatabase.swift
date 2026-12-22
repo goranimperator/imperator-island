@@ -112,6 +112,7 @@ public struct NotificationDatabase: Sendable {
             return Int(sqlite3_column_int64(statement, 0))
         }
 
+        #if PROBES
         /// Table names with their row counts. Read only, for seeing what a clear would
         /// touch before it touches it.
         public func schemaSummary() throws -> [(table: String, rows: Int)] {
@@ -123,6 +124,7 @@ public struct NotificationDatabase: Sendable {
                 return (table, Int(sqlite3_column_int64(statement, 0)))
             }
         }
+        #endif
 
         /// Everything newer than `recordID`, oldest first. The cursor is the primary
         /// key and not the timestamp: several notifications can share a delivery
@@ -267,7 +269,7 @@ public struct NotificationDatabase: Sendable {
             after recordID: Int64,
             deliveredAfter date: Date,
             tracked: [Int64],
-            limit: Int = 200
+            limit: Int = PageBacklog.limit
         ) throws -> Read {
             try read(
                 after: recordID,
@@ -347,60 +349,8 @@ public struct NotificationDatabase: Sendable {
         }
     }
 
-    // MARK: - One question, one snapshot
-
-    public func maxRecordID() throws -> Int64 {
-        try withSnapshot { try $0.maxRecordID() }
-    }
-
     public func recordCount() throws -> Int {
         try withSnapshot { try $0.recordCount() }
-    }
-
-    public func fetch(after recordID: Int64, limit: Int = 200) throws -> [IslandNotification] {
-        try fetchPage(after: recordID, limit: limit).items
-    }
-
-    public func fetchPage(after recordID: Int64, limit: Int = 200) throws -> Page {
-        try withSnapshot { try $0.page(after: recordID, limit: limit) }
-    }
-
-    public func notifications(deliveredAfter date: Date, limit: Int = 200) throws -> [IslandNotification] {
-        try withSnapshot { try $0.notifications(deliveredAfter: date, limit: limit) }
-    }
-
-    public func missingRecordIDs(from ids: [Int64]) throws -> Set<Int64> {
-        guard !ids.isEmpty else { return [] }
-        return try withSnapshot { try $0.missingRecordIDs(from: ids) }
-    }
-
-    public func read(
-        after recordID: Int64,
-        deliveredAfter date: Date,
-        tracked: [Int64],
-        limit: Int = 200
-    ) throws -> Read {
-        try withSnapshot { try $0.read(after: recordID, deliveredAfter: date, tracked: tracked, limit: limit) }
-    }
-
-    func read(
-        after recordID: Int64,
-        deliveredAfter date: Date,
-        tracked: [Int64],
-        limit: Int,
-        newerQuery: (Snapshot, Int64, Date, Int) throws -> [IslandNotification],
-        missingQuery: (Snapshot, [Int64]) throws -> Set<Int64>
-    ) throws -> Read {
-        try withSnapshot { snapshot in
-            try snapshot.read(
-                after: recordID,
-                deliveredAfter: date,
-                tracked: tracked,
-                limit: limit,
-                newerQuery: newerQuery,
-                missingQuery: missingQuery
-            )
-        }
     }
 
     // MARK: - Clearing

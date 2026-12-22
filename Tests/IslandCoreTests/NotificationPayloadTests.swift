@@ -56,4 +56,19 @@ struct NotificationPayloadTests {
         for _ in 0..<20 { value = ["next": value] }
         #expect(NotificationPayload.parse(value: value) == nil)
     }
+
+    @Test("The key paths that go to the log never carry a value")
+    func keyPathsHoldNoValues() throws {
+        let record: [String: Any] = [
+            "req": ["titl": "SECRET title", "body": "SECRET body", "atta": [["name": "SECRET file"], "SECRET item"]],
+            "date": Date.now,
+            "deep": ["a": ["b": ["c": ["d": ["e": "SECRET depth"]]]]],
+        ]
+        let data = try PropertyListSerialization.data(fromPropertyList: record, format: .binary, options: 0)
+        let paths = NotificationPayload.keyPaths(inPlist: data)
+        #expect(paths == ["date", "req.atta[].name", "req.body", "req.titl"])
+        #expect(NotificationPayload.keyPaths(inPlist: data, limit: 2).count == 2)
+        #expect(NotificationPayload.keyPaths(inPlist: Data("SECRET".utf8)).isEmpty, "one string alone is a property list too")
+        #expect(NotificationPayload.keyPaths(inPlist: Data("{SECRET".utf8)) == ["unreadable"])
+    }
 }

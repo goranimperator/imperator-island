@@ -22,6 +22,12 @@ struct IslandGeometryTests {
         #expect(union == CGSize(width: 300, height: 200))
     }
 
+    @Test("A banner that is taller than the list still fits")
+    func unionFitsTallBanner() {
+        let union = IslandGeometry.unionSize(collapsed: collapsed, expanded: CGSize(width: 300, height: 40))
+        #expect(union == CGSize(width: 300, height: 43))
+    }
+
     @Test("The snap delay is 0.30 s")
     func snapDelayIsThreeHundredMilliseconds() {
         #expect(IslandGeometry.snapDelay == 0.30)

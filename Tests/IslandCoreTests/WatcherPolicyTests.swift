@@ -68,10 +68,4 @@ struct WatcherPolicyTests {
         #expect(WatcherPolicy.tickSeconds(hasStore: false, seesEveryWrite: false, accessProblem: true) == 30)
         #expect(WatcherPolicy.tickSeconds(hasStore: false, seesEveryWrite: false, accessProblem: false) == 2)
     }
-
-    @Test("The health check is skipped while access is missing")
-    func healthSkipped() {
-        #expect(!WatcherPolicy.shouldCheckHealth(accessProblem: true))
-        #expect(WatcherPolicy.shouldCheckHealth(accessProblem: false))
-    }
 }

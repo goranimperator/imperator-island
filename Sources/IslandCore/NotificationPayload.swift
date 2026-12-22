@@ -21,6 +21,9 @@ public struct NotificationPayload: Equatable, Sendable {
         [title, subtitle, body].contains { $0?.isEmpty == false }
     }
 
+    /// Nothing left to look for. The rest of a record can be large.
+    private var isComplete: Bool { title != nil && subtitle != nil && body != nil }
+
     static let titleKeys = ["titl", "title", "ti", "ttl"]
     static let subtitleKeys = ["subt", "subtitle", "su", "sub"]
     static let bodyKeys = ["body", "bo", "bd", "msg"]
@@ -76,10 +79,11 @@ public struct NotificationPayload: Equatable, Sendable {
     }
 
     private static func collect(_ value: Any, into payload: inout NotificationPayload, depth: Int) {
-        guard depth < 8 else { return }
+        guard depth < 8, !payload.isComplete else { return }
 
         if let dictionary = value as? [String: Any] {
             take(dictionary, into: &payload)
+            guard !payload.isComplete else { return }
 
             // `req` first: that is where the banner strings live when the record
             // wraps them. Everything else follows in sorted order so the walk is

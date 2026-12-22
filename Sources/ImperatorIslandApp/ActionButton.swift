@@ -15,16 +15,6 @@ struct ActionButton: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
         }
-        .buttonStyle(GreyFillStyle())
-    }
-}
-
-private struct GreyFillStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .foregroundStyle(Color.primary)
-            .background { RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(Color.white.opacity(configuration.isPressed ? 0.20 : 0.10)) }
-            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .buttonStyle(SegmentStyle(selected: false))
     }
 }

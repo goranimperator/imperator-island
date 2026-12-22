@@ -33,12 +33,11 @@ public struct RowSwipe: Equatable, Sendable {
 
     /// The reveal when the pill sits open.
     public let openReveal: CGFloat
-    /// Where the row is drawn now, resisted. Zero is closed.
+    /// Where the row is drawn now. Zero is closed.
     public private(set) var reveal: CGFloat = 0
     public private(set) var isOpen = false
     public private(set) var isDragging = false
 
-    private var raw: CGFloat = 0
     private var velocity: CGFloat = 0
     private var lastTime: TimeInterval?
 
@@ -48,8 +47,7 @@ public struct RowSwipe: Equatable, Sendable {
 
     public mutating func begin() {
         isDragging = true
-        raw = isOpen ? openReveal : 0
-        reveal = raw
+        reveal = isOpen ? openReveal : 0
         velocity = 0
         lastTime = nil
     }
@@ -57,14 +55,13 @@ public struct RowSwipe: Equatable, Sendable {
     /// Moves with the finger. `dx` is positive for fingers moving left.
     public mutating func drag(by dx: CGFloat, at time: TimeInterval, rowWidth: CGFloat) {
         guard isDragging else { return }
-        raw = max(0, raw + dx)
+        reveal = min(max(0, reveal + dx), rowWidth)
         if let lastTime, time > lastTime {
             let interval = time - lastTime
             if interval > Self.restInterval { velocity = 0 }
             velocity = 0.6 * velocity + 0.4 * (dx / CGFloat(interval))
         }
         lastTime = time
-        reveal = min(raw, rowWidth)
     }
 
     /// The fingers lifted. Sets where the row comes to rest and says what to do.
@@ -73,21 +70,20 @@ public struct RowSwipe: Equatable, Sendable {
         isDragging = false
         // The coast counts only once the pill is nearly out, so a short flick opens the row
         // rather than clearing it.
-        let coast = raw > openReveal * 0.8 ? max(velocity, 0) * Self.coastTime : 0
+        let coast = reveal > openReveal * 0.8 ? max(velocity, 0) * Self.coastTime : 0
         let outcome: Release
-        if raw + coast >= Self.commitFraction * rowWidth {
+        if reveal + coast >= Self.commitFraction * rowWidth {
             outcome = .clear
         } else if velocity <= -Self.snapVelocity {
             outcome = .snapClosed
         } else if velocity >= Self.snapVelocity {
             outcome = .snapOpen
         } else {
-            outcome = raw >= openReveal / 2 ? .snapOpen : .snapClosed
+            outcome = reveal >= openReveal / 2 ? .snapOpen : .snapClosed
         }
         switch outcome {
         case .clear:
-            isOpen = false
-            reveal = rowWidth
+            clear(rowWidth: rowWidth)
         case .snapOpen:
             isOpen = true
             reveal = openReveal
@@ -98,11 +94,17 @@ public struct RowSwipe: Equatable, Sendable {
         return outcome
     }
 
+    /// The pill takes the whole row: a full swipe did it, or a press on Clear.
+    public mutating func clear(rowWidth: CGFloat) {
+        isOpen = false
+        isDragging = false
+        reveal = rowWidth
+    }
+
     /// Back to closed without a gesture: another row opened, or the list closed.
     public mutating func close() {
         isOpen = false
         isDragging = false
-        raw = 0
         reveal = 0
     }
 }

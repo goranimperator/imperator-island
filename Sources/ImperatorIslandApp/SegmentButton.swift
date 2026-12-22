@@ -31,7 +31,7 @@ struct SegmentButton: View {
 }
 
 /// No hover state: only the pressed fill and the brand fill of the chosen option.
-private struct SegmentStyle: ButtonStyle {
+struct SegmentStyle: ButtonStyle {
     let selected: Bool
 
     func makeBody(configuration: Configuration) -> some View {

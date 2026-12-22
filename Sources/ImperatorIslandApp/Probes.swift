@@ -17,7 +17,7 @@ extension AppDelegate {
         if arguments.contains("--probe-overlap") {
             openSettings()
             model.present(
-                probeNotification(title: "Overlap probe", body: "Settings window is open behind this pill"),
+                madeUpNotification(title: "Overlap probe", body: "Settings window is open behind this pill"),
                 appName: "Mail"
             )
             exitAfter(seconds: 14)
@@ -53,7 +53,7 @@ extension AppDelegate {
         }
         if arguments.contains("--probe-rows") {
             model.present(
-                probeNotification(
+                madeUpNotification(
                     title: "Bounce finished",
                     subtitle: "Bounce",
                     body: "Song: Imperator Theme. Bounce to ~/Music/imperator-theme-bounce-final.wav"
@@ -61,7 +61,7 @@ extension AppDelegate {
                 appName: "Mail"
             )
             model.present(
-                probeNotification(bundleIdentifier: "com.apple.Safari", title: "Build finished", body: "Twelve tests passed"),
+                madeUpNotification(bundleIdentifier: "com.apple.Safari", title: "Build finished", body: "Twelve tests passed"),
                 appName: "Safari"
             )
             Task { @MainActor in
@@ -155,11 +155,11 @@ extension AppDelegate {
         }
     }
 
-    /// Drives the morph without a mouse and prints the window size every 20 ms, so the
-    /// union frame and the 0.30 s snap can be read from a terminal. Same path as a
-    /// double click: `expand` and `collapse` are what the click calls.
+    /// Drives the morph without a mouse, both ways, and prints the window size every 20 ms,
+    /// so the union frame and the 0.30 s snap can be read from a terminal. An arrival turns
+    /// the empty list into a banner, and `expand` is what a double click calls.
     func runMorphProbe() {
-        model?.present(probeNotification(title: "Morph probe", body: "First row"), appName: "Mail")
+        model?.showList()
 
         Task { @MainActor in
             let start = Date.now
@@ -180,16 +180,16 @@ extension AppDelegate {
             // Long holds: a screenshot takes about a tenth of a second, so the pill and
             // the list each stay up long enough to be caught mid movement.
             try? await Task.sleep(for: .milliseconds(2500))
-            log("before expand")
+            log("empty list")
+            self.model?.present(self.madeUpNotification(title: "Morph probe", body: "First row"), appName: "Mail")
+            for _ in 0..<75 {
+                try? await Task.sleep(for: .milliseconds(20))
+                log("shrinking")
+            }
             self.model?.expand()
             for _ in 0..<125 {
                 try? await Task.sleep(for: .milliseconds(20))
                 log("expanding")
-            }
-            self.model?.collapse()
-            for _ in 0..<75 {
-                try? await Task.sleep(for: .milliseconds(20))
-                log("collapsing")
             }
             exit(0)
         }
@@ -210,8 +210,11 @@ extension AppDelegate {
                 guard let island = self.island else { return }
                 let hosting = island.content.hostingView
                 let screenHeight = NSScreen.screens.first?.frame.height ?? 0
-                for (index, row) in rows.prefix(3).enumerated() {
-                    guard let frame = model.rowFrames[row.id] else { print("ROW \(index) no frame"); continue }
+                for index in 0..<3 {
+                    let frame = CGRect(
+                        x: model.rowsFrame.minX, y: model.rowsFrame.minY + CGFloat(index) * IslandLayout.rowPitch,
+                        width: model.rowsFrame.width, height: IslandLayout.queueRowHeight
+                    )
                     let local = hosting.isFlipped ? CGPoint(x: frame.midX, y: frame.midY)
                         : CGPoint(x: frame.midX, y: hosting.bounds.height - frame.midY)
                     let screen = island.panel.convertPoint(toScreen: hosting.convert(local, to: nil))

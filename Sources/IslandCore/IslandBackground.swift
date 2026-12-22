@@ -1,7 +1,8 @@
 import Foundation
 
-/// What the banners and rows are made of, the same three choices as the folder panel in
-/// Imperator Dock Folders. Stored as the raw value under `storageKey`. Glass is the default.
+/// What the banners and rows are made of: the three choices of the folder panel in Imperator
+/// Dock Folders, and Dark glass. Stored as the raw value under `storageKey`. Glass is the
+/// default.
 public enum IslandBackground: String, CaseIterable, Identifiable, Sendable {
     /// Clear Liquid Glass, tinted darker as the Liquid Glass slider in System Settings,
     /// Appearance moves toward Tinted.

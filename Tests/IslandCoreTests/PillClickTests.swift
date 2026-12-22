@@ -9,7 +9,6 @@ struct PillClickTests {
         var state = PillClickState()
         let decision = state.click(count: 1, doubleClickInterval: 0.5)
         #expect(decision == .waitForSecondClick(seconds: 0.35))
-        #expect(state.isWaiting)
     }
 
     @Test("A short system interval is used as it is")
@@ -26,7 +25,6 @@ struct PillClickTests {
         #expect(first == .waitForSecondClick(seconds: 0.3))
         let second = state.click(count: 2, doubleClickInterval: 0.3)
         #expect(second == .showList)
-        #expect(!state.isWaiting)
         // The wait that the first click started must not open anything afterwards.
         let afterWait = state.waitElapsed()
         #expect(afterWait == .ignore)
@@ -81,6 +79,7 @@ struct PillClickTests {
         let negative = state.click(count: -1, doubleClickInterval: 0.3)
         #expect(zero == .ignore)
         #expect(negative == .ignore)
-        #expect(!state.isWaiting)
+        let waited = state.waitElapsed()
+        #expect(waited == .ignore)
     }
 }

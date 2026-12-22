@@ -35,6 +35,23 @@ struct RowSwipeTests {
         #expect(swipe.reveal == width)
     }
 
+    @Test("Pulled past its own width, the row turns back with the finger at once")
+    func turnsBackAtOnce() {
+        var swipe = RowSwipe()
+        swipe.begin()
+        swipe.drag(by: width + 300, at: 0.01, rowWidth: width)
+        swipe.drag(by: -100, at: 0.02, rowWidth: width)
+        #expect(swipe.reveal == width - 100)
+    }
+
+    @Test("Cleared without a gesture, the pill takes the whole row")
+    func clearWithoutGesture() {
+        var swipe = RowSwipe()
+        swipe.clear(rowWidth: width)
+        #expect(swipe.reveal == width)
+        #expect(!swipe.isOpen && !swipe.isDragging)
+    }
+
     @Test("A slow drag to 60 % of the row, held and let go, clears it")
     func sixtyPercentClears() {
         var swipe = RowSwipe()

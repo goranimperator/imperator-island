@@ -4,7 +4,7 @@ import Foundation
 /// The store files seen from the outside: which file it is, its size and when it was last
 /// written. Two equal signatures mean that nothing was written in between. Costs one `stat`
 /// per file.
-public struct StoreSignature: Equatable, Sendable {
+struct StoreSignature: Equatable, Sendable {
     struct File: Equatable, Sendable {
         let inode: UInt64
         let size: Int64
@@ -28,7 +28,7 @@ public struct StoreSignature: Equatable, Sendable {
     private let log: File?
 
     /// Nil when there is no store at the path, or none this process may look at.
-    public init?(of databaseURL: URL) {
+    init?(of databaseURL: URL) {
         guard let database = File(path: databaseURL.fileSystemPath) else { return nil }
         self.database = database
         self.log = File(path: databaseURL.fileSystemPath + "-wal")

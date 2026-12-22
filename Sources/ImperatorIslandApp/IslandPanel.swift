@@ -3,7 +3,13 @@ import IslandCore
 import SwiftUI
 import os
 
-final class IslandPanel: EscapablePanel {
+/// The island's window. It can take the keyboard and closes on Escape. The menu bar panel is
+/// the brandbook's own class (6.1), which closes on Escape the same way.
+final class IslandPanel: NSPanel {
+    /// The key code of Escape (`kVK_Escape`).
+    private static let escapeKeyCode: UInt16 = 53
+
+    var onEscape: (() -> Void)?
     var onScrollClose: (() -> Void)?
     var onScrollExpand: (() -> Void)?
     /// Offered every scroll event first. True means a row swipe took it.
@@ -16,6 +22,21 @@ final class IslandPanel: EscapablePanel {
     @objc(_hasActiveAppearanceIgnoringKeyFocus) func islandHasActiveAppearanceIgnoringKeyFocus() -> Bool { true }
 
     private let logger = Logger(subsystem: AppIdentity.bundleIdentifier, category: "hit")
+
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == Self.escapeKeyCode {
+            onEscape?()
+        } else {
+            super.keyDown(with: event)
+        }
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        onEscape?()
+    }
 
     /// Every click that reaches the window at all. A click that is missing from here did
     /// not reach the island, and one that stops here was swallowed by the hit test.

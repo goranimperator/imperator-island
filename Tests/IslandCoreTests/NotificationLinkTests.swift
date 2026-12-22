@@ -4,16 +4,16 @@ import Testing
 
 @Suite("The link to the exact notification")
 struct NotificationLinkTests {
-    private func row(_ request: [String: Any], extra: [String: Any]? = nil) throws -> Data {
+    private func row(_ request: [String: Any], extra: [String: Any]? = nil) throws -> [String: Any] {
         var request = request
         if let extra {
             request["usda"] = try NSKeyedArchiver.archivedData(withRootObject: extra as NSDictionary, requiringSecureCoding: true)
         }
-        return try PropertyListSerialization.data(fromPropertyList: ["req": request], format: .binary, options: 0)
+        return ["req": request]
     }
 
-    private func link(_ bundle: String, _ data: Data) -> String? {
-        NotificationLink.find(inPlist: data, bundleIdentifier: bundle)?.absoluteString
+    private func link(_ bundle: String, _ record: [String: Any]) -> String? {
+        NotificationLink.find(inRecord: record, bundleIdentifier: bundle)?.absoluteString
     }
 
     @Test("Messages: the click link the sender set")
@@ -24,10 +24,10 @@ struct NotificationLinkTests {
 
     @Test("Mail: the message link, not the mailbox address beside it")
     func mail() throws {
-        let data = try row(["titl": "Anna"], extra: [
+        let record = try row(["titl": "Anna"], extra: [
             "a": "imap://account/%5BGmail%5D/All%20Mail", "b": "message:%3C1.2@mail.example%3E",
         ])
-        #expect(link("com.apple.mail", data) == "message:%3C1.2@mail.example%3E")
+        #expect(link("com.apple.mail", record) == "message:%3C1.2@mail.example%3E")
     }
 
     /// The shapes Claude Desktop writes: a chat has a route, a session of Claude Code only
@@ -53,6 +53,6 @@ struct NotificationLinkTests {
         }
         #expect(link("com.example.app", try row([:], extra: ["b": "message:%3C1@x%3E"])) == nil)
         #expect(link("com.apple.mail", try row(["usda": Data([1, 2, 3])])) == nil)
-        #expect(link("com.apple.mail", Data([0])) == nil)
+        #expect(link("com.apple.mail", [:]) == nil)
     }
 }

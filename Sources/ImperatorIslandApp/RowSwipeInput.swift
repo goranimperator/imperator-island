@@ -22,7 +22,8 @@ final class RowSwipeInput {
             }
             return swallowMomentum
         }
-        if event.phase.contains(.mayBegin) { return false }
+        // A wheel without phases never says that a gesture ended, so the lock would hold for good.
+        if event.phase == [] || event.phase.contains(.mayBegin) { return false }
         if event.phase.contains(.began) {
             lock.reset()
             activeRow = nil

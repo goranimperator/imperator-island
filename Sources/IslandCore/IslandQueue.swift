@@ -53,7 +53,6 @@ public struct IslandQueue: Sendable {
         public static let queue = Change(rawValue: 2)
     }
 
-    /// A day of notifications is not a list.
     /// The list keeps as many shown entries as it keeps waiting ones.
     public static let historyLimit = QueueLimits.maxRows
 
@@ -115,13 +114,13 @@ public struct IslandQueue: Sendable {
             held = QueueTrim.keepNewest(held + [entry])
             return removal.change.union(.queue)
         }
-        if current != nil || removal.removedCurrent || isPaused {
+        // An empty list that got its rows while the screen was locked has none of them as current.
+        let isListWithRows = phase == .expanded && !queued.isEmpty
+        if current != nil || removal.removedCurrent || isPaused || isListWithRows {
             // A stale row that was on screen closes first, through the same path as any
             // other close, and the new one waits its turn behind it.
             queued = QueueTrim.keepNewest(queued + [entry])
-            // An open list draws the queue, so a row that joins it changes what the island
-            // shows, and the window has to grow to hold it.
-            return removal.change.union(phase == .expanded ? [.queue, .showing] : .queue)
+            return removal.change.union(queueChange)
         }
         current = entry
         phase = .collapsed
@@ -171,15 +170,6 @@ public struct IslandQueue: Sendable {
         return change
     }
 
-    /// Back from the list to the pill, with the item still showing. A history list has
-    /// no pill to go back to, so it closes.
-    public mutating func collapse() -> Change {
-        guard current != nil, phase == .expanded else { return [] }
-        if isHistoryList { return closeHistoryList() }
-        phase = .collapsed
-        return .showing
-    }
-
     /// The island starts to fade out. `dismiss` follows when it is off screen.
     public mutating func beginDismiss() {
         isDismissing = current != nil || phase == .expanded
@@ -210,11 +200,11 @@ public struct IslandQueue: Sendable {
         return .showing
     }
 
-    /// Every entry that matches, the history included: its sender came to the front, so it
-    /// has been read.
+    /// Every entry that matches, the history included: its row was cleared, or its sender
+    /// came to the front, so it has been read.
     public mutating func remove(where matches: (Entry) -> Bool) -> Change {
         history.removeAll(where: matches)
-        guard isHistoryList else { return removeLive(where: matches).change }
+        guard isHistoryList else { return removeLive(remembering: false, where: matches).change }
         let before = queued.count + held.count
         queued.removeAll(where: matches)
         held.removeAll(where: matches)
@@ -257,15 +247,22 @@ public struct IslandQueue: Sendable {
 
     // MARK: - Internals
 
+    /// What a row that joins or leaves the queue asks for. Only an open list draws the queue,
+    /// and its window has to fit the rows.
+    private var queueChange: Change { phase == .expanded ? [.queue, .showing] : .queue }
+
     /// Takes live entries away: what waits, what is held, and what is on screen. The rows of
-    /// an open history list are not live and stay.
-    private mutating func removeLive(where matches: (Entry) -> Bool) -> (change: Change, removedCurrent: Bool) {
+    /// an open history list are not live and stay. `remembering` keeps the one on screen in
+    /// the history, for a row that went without being read.
+    private mutating func removeLive(
+        remembering: Bool = true, where matches: (Entry) -> Bool
+    ) -> (change: Change, removedCurrent: Bool) {
         let before = queued.count + held.count
         if !isHistoryList { queued.removeAll(where: matches) }
         held.removeAll(where: matches)
-        let change: Change = queued.count + held.count == before ? [] : [.queue, .showing]
+        let change: Change = queued.count + held.count == before ? [] : queueChange
         guard !isHistoryList, let current, matches(current) else { return (change, false) }
-        remember(current)
+        if remembering { remember(current) }
         if phase == .expanded, !queued.isEmpty {
             // An open list loses a row and keeps the rest, whichever row it was.
             self.current = queued.removeFirst()

@@ -33,7 +33,7 @@ final class IslandModel {
     private(set) var queued: [Item] = []
     /// Starts at the banner width, so the first layout is the right width before the first
     /// presentation sets the real one.
-    var contentWidth: CGFloat = IslandMetrics.collapsedWidth
+    var contentWidth: CGFloat = IslandLayout.bannerWidth
 
     var onChange: (() -> Void)?
     /// The height the island actually drew. The controller asserts that the window
@@ -45,58 +45,6 @@ final class IslandModel {
     var onOpen: ((Item) -> Void)?
     /// The empty list without access to the store: a click goes where that is fixed.
     var onRequestSettings: (() -> Void)?
-    func swipeState(for id: Item.ID) -> RowSwipeState {
-        if let state = swipeStates[id] { return state }
-        let state = RowSwipeState()
-        swipeStates[id] = state
-        return state
-    }
-
-    /// The row under a point, or nil.
-    func rowID(at point: CGPoint) -> Item.ID? {
-        rowFrames.first { $0.value.contains(point) }?.key
-    }
-
-    /// One row is open at a time, as on the lock screen.
-    func closeSwipes(except id: Item.ID? = nil) {
-        for (key, state) in swipeStates where key != id && (state.isOpen || state.reveal > 0) {
-            state.close()
-        }
-    }
-
-    func swipeBegan(_ id: Item.ID) {
-        withAnimation(IslandMotion.swipeSpring) { closeSwipes(except: id) }
-        swipeState(for: id).begin()
-    }
-
-    func swipeMoved(_ id: Item.ID, by dx: CGFloat, at time: TimeInterval) {
-        swipeState(for: id).drag(by: dx, at: time, rowWidth: rowWidth(of: id))
-    }
-
-    /// The fingers lifted. A full swipe lets the Clear pill take the whole row, and the row
-    /// goes a moment later.
-    func swipeEnded(_ id: Item.ID) {
-        let state = swipeState(for: id)
-        guard state.end(rowWidth: rowWidth(of: id)) == .clear,
-              let row = rows.first(where: { $0.id == id }) else { return }
-        Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(190))
-            self?.clearRow(row)
-        }
-    }
-
-    /// Drops one row from the list and from the history. The notification stays in
-    /// Notification Center: Clear all is the button that clears that.
-    func clearRow(_ row: Item) {
-        swipeStates[row.id] = nil
-        rowFrames[row.id] = nil
-        apply(queue.remove { $0.id == row.id })
-    }
-
-    private func rowWidth(of id: Item.ID) -> CGFloat {
-        rowFrames[id]?.width ?? IslandLayout.bannerWidth
-    }
-
     /// The list's Clear all button. It asks the app to clear, at once and without a question.
     var onRequestClearAll: (() -> Void)?
 
@@ -109,9 +57,9 @@ final class IslandModel {
     /// Each row's swipe, made when the row is first asked about it and dropped when the list
     /// closes. Held outside observation: a view reads its own state, not this table.
     @ObservationIgnored private var swipeStates: [Item.ID: RowSwipeState] = [:]
-    /// Where each row is drawn, from the top left of the hosting view, kept by the rows
-    /// themselves. A swipe on the trackpad has no view to land on, so it finds its row here.
-    @ObservationIgnored var rowFrames: [Item.ID: CGRect] = [:]
+    /// Where all the rows stand, from the top left of the hosting view, kept by the list. A
+    /// swipe on the trackpad has no view to land on, so it finds its row here.
+    @ObservationIgnored var rowsFrame = CGRect.null
 
     func present(_ notification: IslandNotification, appName: String) {
         apply(queue.present(Item(notification: notification, appName: appName)))
@@ -126,12 +74,6 @@ final class IslandModel {
     /// all it opens the empty list, which says so.
     func showList() {
         apply(queue.showList())
-    }
-
-    /// Back from the list to the pill, with the item still showing. The counterpart to
-    /// `expand`, and the shrinking half of the morph.
-    func collapse() {
-        apply(queue.collapse())
     }
 
     /// The queue as the list draws it: what is showing, then what waits. Built from the
@@ -162,6 +104,10 @@ final class IslandModel {
         let content = IslandLayout.maxListHeight(visibleRows: count)
         return (min(listMaxHeight, content), content > listMaxHeight)
     }
+
+    /// Where Clear all's band starts, from the top of the list. Every row has faded to
+    /// nothing by there.
+    var clearAllTop: CGFloat { listLayout.height + IslandMetrics.topMargin - IslandLayout.clearAllBand }
 
     /// A click on the pill. The rule lives in `PillClickState`; the model only owns the
     /// timer it asks for.
@@ -194,11 +140,17 @@ final class IslandModel {
         clickState.cancelWait()
     }
 
-    /// A row in the list. The path is the pill's: open the sender and let go of its
-    /// entries. The activation listener would do the same a moment later, and doing it
-    /// here keeps the row from lingering if the app takes its time coming forward.
-    func openRow(_ row: Item) {
-        onOpen?(row)
+    /// A click on a row in the list, or VoiceOver's press. An open row closes. Else the path is
+    /// the pill's: open the sender and let go of its entries. The activation listener would do
+    /// the same a moment later, and doing it here keeps the row from lingering if the app takes
+    /// its time coming forward.
+    func pressRow(_ row: Item) {
+        let state = swipeState(for: row.id)
+        if state.isOpen || state.reveal > 1 {
+            state.close()
+        } else {
+            onOpen?(row)
+        }
     }
 
     /// The fade out has started, and `dismiss` follows when it is done.
@@ -300,14 +252,72 @@ final class IslandModel {
     private func apply(_ change: IslandQueue.Change) {
         if phase != queue.phase {
             phase = queue.phase
-            if phase != .expanded {
-                swipeStates.removeAll()
-                rowFrames.removeAll()
-            }
+            if phase != .expanded { swipeStates.removeAll() }
         }
         if item != queue.current { item = queue.current }
         if queued != queue.queued { queued = queue.queued }
         if change.contains(.queue) { onQueueChange?() }
         if change.contains(.showing) { onChange?() }
+    }
+
+    // MARK: - Row swipes
+
+    func swipeState(for id: Item.ID) -> RowSwipeState {
+        if let state = swipeStates[id] { return state }
+        let state = RowSwipeState()
+        swipeStates[id] = state
+        return state
+    }
+
+    /// The row under a point, or nil. Worked out from where the rows start, so a scroll reports
+    /// one place and not twenty. Under Clear all the rows have faded out: none to find.
+    func rowID(at point: CGPoint) -> Item.ID? {
+        guard rowsFrame.contains(point), point.y < clearAllTop else { return nil }
+        let rows = rows
+        return IslandLayout.rowIndex(at: point.y - rowsFrame.minY, count: rows.count).map { rows[$0].id }
+    }
+
+    /// One row is open at a time, as on the lock screen.
+    private func closeSwipes(except id: Item.ID) {
+        for (key, state) in swipeStates where key != id && (state.isOpen || state.reveal > 0) {
+            state.close()
+        }
+    }
+
+    func swipeBegan(_ id: Item.ID) {
+        closeSwipes(except: id)
+        swipeState(for: id).begin()
+    }
+
+    func swipeMoved(_ id: Item.ID, by dx: CGFloat, at time: TimeInterval) {
+        swipeState(for: id).drag(by: dx, at: time, rowWidth: IslandLayout.bannerWidth)
+    }
+
+    /// The fingers lifted.
+    func swipeEnded(_ id: Item.ID) {
+        if swipeState(for: id).end(rowWidth: IslandLayout.bannerWidth) == .clear { clearSoon(id) }
+    }
+
+    /// The Clear pill, or VoiceOver's Clear: the row leaves the way a full swipe sends it.
+    func swipeAway(_ id: Item.ID) {
+        closeSwipes(except: id)
+        swipeState(for: id).clear(rowWidth: IslandLayout.bannerWidth)
+        clearSoon(id)
+    }
+
+    /// The Clear pill takes the whole row first, and the row goes a moment later.
+    private func clearSoon(_ id: Item.ID) {
+        guard let row = rows.first(where: { $0.id == id }) else { return }
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(190))
+            self?.clearRow(row)
+        }
+    }
+
+    /// Drops one row from the list and from the history. The notification stays in
+    /// Notification Center: Clear all is the button that clears that.
+    func clearRow(_ row: Item) {
+        swipeStates[row.id] = nil
+        apply(queue.remove { $0.id == row.id })
     }
 }

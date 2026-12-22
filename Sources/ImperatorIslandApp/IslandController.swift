@@ -25,11 +25,13 @@ final class IslandController {
     /// Runs only while the window moves or snaps: the frame clock for the lift, the pointer
     /// test while the island moves under a still pointer, and the clip check.
     var assertionLink: CADisplayLink?
+    /// One line per movement: the check runs on every frame.
+    private var loggedClip = false
     var presentationScreen: NSScreen?
     var scheduledItemID: IslandModel.Item.ID?
     var scheduledExpanded = false
-    /// The last measured height of the list. A collapse to the pill still needs the
-    /// panel to hold the list while its content shrinks.
+    /// The last measured height of the list. The panel holds it until the snap when the
+    /// content shrinks: a row went, or an arrival turned the empty list into a banner.
     var lastExpandedHeight: CGFloat?
     var contentHeight: CGFloat = 0
     let logger = Logger(subsystem: AppIdentity.bundleIdentifier, category: "island")
@@ -61,35 +63,22 @@ final class IslandController {
     }
 
     /// The collapsed banner's height depends on its text, so it is measured by laying the
-    /// real view out offscreen, which is the expensive part of a size change. The result
-    /// only depends on which item is showing and the width, so it is kept until one of
-    /// those changes. The list needs no probe: its height is arithmetic on the rows.
-    struct MeasurementKey: Equatable {
-        let itemID: IslandModel.Item.ID
-        let width: CGFloat
-    }
-
-    var heightCache: (key: MeasurementKey, height: CGFloat)?
-
-    /// Every banner is the same width, so a long notification is cut with an ellipsis
-    /// instead of widening the island.
-    var measuredCollapsedWidth: CGFloat { IslandLayout.bannerWidth }
+    /// real view out offscreen, which is the expensive part of a size change. Every banner is
+    /// the same width, so the result is kept until another item shows. The list needs no
+    /// probe: its height is arithmetic on the rows.
+    var heightCache: (itemID: IslandModel.Item.ID, height: CGFloat)?
 
     var targetWidth: CGFloat {
-        switch model.phase {
-        case .expanded: return IslandLayout.listWidth
-        default: return measuredCollapsedWidth
-        }
+        model.phase == .expanded ? IslandLayout.listWidth : IslandLayout.bannerWidth
     }
 
     var targetHeight: CGFloat {
         // The open list is as tall as its rows say, with or without an item showing.
         if model.phase == .expanded { return ceil(model.listWindowHeight) }
         guard let item = model.item else { return IslandMetrics.collapsedHeight }
-        let key = MeasurementKey(itemID: item.id, width: targetWidth)
-        if let cache = heightCache, cache.key == key { return cache.height }
+        if let cache = heightCache, cache.itemID == item.id { return cache.height }
         let height = measuredContentHeight(fallback: IslandMetrics.collapsedHeight)
-        heightCache = (key, height)
+        heightCache = (item.id, height)
         return height
     }
 
@@ -108,7 +97,7 @@ final class IslandController {
         self.displaySeconds = displaySeconds
         self.visibleRows = visibleRows
         self.panel = IslandPanel(
-            contentRect: NSRect(x: 0, y: 0, width: IslandMetrics.collapsedWidth, height: IslandMetrics.collapsedHeight),
+            contentRect: NSRect(x: 0, y: 0, width: IslandLayout.bannerWidth, height: IslandMetrics.collapsedHeight),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -207,49 +196,37 @@ final class IslandController {
     }
 
     func reactToModel() {
-        // An expanded list with no rows is still something to show: the menu bar
-        // gesture opens it whether or not a notification is waiting.
-        guard model.item != nil || model.phase == .expanded, model.phase != .hidden else {
+        let reaction = IslandReaction(
+            phase: model.phase, hasItem: model.item != nil,
+            isVisible: panel.isVisible, isClosing: closing, isDismissing: model.isDismissing
+        )
+        switch reaction {
+        case .close:
             cancelCollapse()
             beginClose()
             return
+        case .ignore:
+            return
+        case .morph(revived: true):
+            // Back from where the shrink had got to, not from a jump: the running exit
+            // animations are replaced, not painted over.
+            content.animateScale(to: 1, duration: IslandMotion.duration, fade: (from: nil, to: 1))
+        case .present, .morph:
+            break
         }
-        // The user asked for it to go. A row that leaves the queue during the fade, which is
-        // what a click on the sender's own window causes, must not bring it back.
-        if closing, model.isDismissing { return }
-        // Opening the list while the pill is on its way out must cancel that exit.
-        // Without this the pending close finished anyway and swapped in the next pill,
-        // so an expand made a moment too late looked like it was ignored.
-        if model.phase == .expanded {
-            // A close that is cut short here had already faded the island towards
-            // nothing and set its model scale to 0. The list is still on screen, so the
-            // glass goes back to full size and full opacity. Without this the window
-            // stayed open and empty until the next click outside.
-            if closing {
-                // Back to full size and strength from where the shrink had got to, not from
-                // a jump: the running exit animations are replaced, not painted over.
-                content.animateScale(to: 1, duration: IslandMotion.duration, fade: (from: nil, to: 1))
-            }
-            closeTask?.cancel()
-            closeTask = nil
-            closing = false
-        }
-        let wasHidden = !panel.isVisible || closing
+        // A pending close would otherwise finish anyway and swap in the next pill.
         closing = false
         closeTask?.cancel()
         closeTask = nil
         // The screen is chosen before anything is measured against it: the list cap below
         // and the placement further down must both be for the screen the island opens on,
         // not for the one it was last on.
-        if wasHidden { presentationScreen = ScreenGeometry.active }
+        if reaction == .present { presentationScreen = ScreenGeometry.active }
         let desiredWidth = targetWidth
         updateListCap()
         let desiredHeight = targetHeight
         let expandedNow = model.phase == .expanded
-        // A row that leaves the open list is still drawn collapsing for the length of the
-        // morph, and the Clear all button glides up with it, so the window keeps the height it
-        // had until the snap.
-        let heldHeight = expandedNow ? lastExpandedHeight : nil
+        let heldHeight = lastExpandedHeight ?? 0
         if expandedNow { lastExpandedHeight = desiredHeight }
         if scheduledItemID != model.item?.id || scheduledExpanded != expandedNow {
             scheduledItemID = model.item?.id
@@ -257,9 +234,9 @@ final class IslandController {
             scheduleCollapse()
         }
 
-        if wasHidden {
-            // Present: the panel takes the content's size at once and the content
-            // scales up from the top centre. The window is never resized per frame.
+        if reaction == .present {
+            // The panel takes the content's size at once and the content scales up from
+            // the top centre. The window is never resized per frame.
             snapTask?.cancel()
             snapTask = nil
             // The window takes the content size before the content knows it, so the
@@ -296,9 +273,13 @@ final class IslandController {
 
         // Room for both states before the content starts moving, then a snap to the
         // state it ended in. The content animates inside the roomier window, so the
-        // window itself never follows a spring.
+        // window itself never follows a spring. A row that goes is still drawn collapsing,
+        // and Clear all glides up with it, so the window keeps the height it had.
         takeKeyboardForList()
-        let union = unionSize(targetHeight: desiredHeight, expandedNow: expandedNow, holding: heldHeight)
+        let union = IslandGeometry.unionSize(
+            collapsed: CGSize(width: IslandLayout.bannerWidth, height: IslandMetrics.collapsedHeight),
+            expanded: CGSize(width: IslandLayout.listWidth, height: max(desiredHeight, heldHeight))
+        )
         place(width: union.width, height: union.height)
         panel.hasShadow = false
         // Only now, with the window already at its union size, may the content change
@@ -347,25 +328,6 @@ final class IslandController {
     func restingScale(width: CGFloat) -> CGFloat {
         guard width > 1, !Self.reduceMotion else { return 1 }
         return min(1, IslandMotion.entryStartWidth / width)
-    }
-
-    /// The window during a morph: wide enough for the wider state and tall enough for
-    /// the taller one, from the values in `IslandLayout`.
-    func unionSize(targetHeight: CGFloat, expandedNow: Bool, holding: CGFloat? = nil) -> CGSize {
-        let collapsed = CGSize(width: measuredCollapsedWidth, height: IslandMetrics.collapsedHeight)
-        let expandedHeight: CGFloat
-        if expandedNow {
-            expandedHeight = max(targetHeight, holding ?? 0)
-        } else {
-            // Collapsing: the list is gone from the model, so its last measured height
-            // is what the window must still hold while the content shrinks.
-            expandedHeight = lastExpandedHeight ?? ceil(model.listWindowHeight)
-        }
-        let expanded = CGSize(
-            width: IslandLayout.listWidth,
-            height: expandedHeight
-        )
-        return IslandGeometry.unionSize(collapsed: collapsed, expanded: expanded)
     }
 
     /// Snaps the window to the state it ended in, without animation, once the content
@@ -464,6 +426,7 @@ final class IslandController {
     /// rest or an open list costs no frame callbacks at all.
     func startAssertions() {
         guard assertionLink == nil, let view = panel.contentView else { return }
+        loggedClip = false
         let link = view.displayLink(target: self, selector: #selector(assertionTick))
         link.add(to: .main, forMode: .common)
         assertionLink = link
@@ -498,7 +461,8 @@ final class IslandController {
         }
         #endif
         let content = CGSize(width: model.contentWidth, height: contentHeight)
-        if content.height > 1, !IslandGeometry.holds(content: content, in: panel.frame.size) {
+        if !loggedClip, content.height > 1, !IslandGeometry.holds(content: content, in: panel.frame.size) {
+            loggedClip = true
             logger.error(
                 "morph clip: window \(Int(self.panel.frame.width))x\(Int(self.panel.frame.height)), content \(Int(content.width))x\(Int(content.height))"
             )

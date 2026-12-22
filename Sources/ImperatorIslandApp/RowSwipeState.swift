@@ -15,16 +15,16 @@ final class RowSwipeState {
     private(set) var isOpen = false
     /// The row is on its way out: its Clear pill has taken the whole width.
     private(set) var isClearing = false
+    /// The Clear pill is glass of its own, so a row gets it with its first swipe. It stays
+    /// from then on, because it is still getting narrower when the row has closed.
+    private(set) var needsPill = false
 
     @ObservationIgnored private var swipe = RowSwipe()
-    @ObservationIgnored private var lastEndedAt = Date.distantPast
-
-    /// A click that ends a drag must not open the app behind the row.
-    var justSwiped: Bool { Date.now.timeIntervalSince(lastEndedAt) < 0.25 }
 
     func begin() {
         guard !isClearing else { return }
         swipe.begin()
+        needsPill = true
         sync()
     }
 
@@ -37,13 +37,20 @@ final class RowSwipeState {
     func end(rowWidth: CGFloat) -> RowSwipe.Release {
         guard !isClearing else { return .clear }
         let release = swipe.end(rowWidth: rowWidth)
-        lastEndedAt = .now
         if release == .clear { isClearing = true }
         sync()
         return release
     }
 
+    func clear(rowWidth: CGFloat) {
+        swipe.clear(rowWidth: rowWidth)
+        isClearing = true
+        needsPill = true
+        sync()
+    }
+
     func close() {
+        guard !isClearing else { return }
         swipe.close()
         sync()
     }

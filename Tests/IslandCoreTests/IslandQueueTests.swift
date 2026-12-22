@@ -17,6 +17,19 @@ private func entry(_ id: Int64, _ bundle: String = "com.apple.mail", at second: 
     )
 }
 
+/// The same numbers on every run, so a failure can be run again.
+private struct SeededNumbers: RandomNumberGenerator {
+    var state: UInt64
+
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var mixed = state
+        mixed = (mixed ^ (mixed >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        mixed = (mixed ^ (mixed >> 27)) &* 0x94D0_49BB_1331_11EB
+        return mixed ^ (mixed >> 31)
+    }
+}
+
 /// Shows two entries one after the other and lets both time out, so the history holds
 /// `[second, first]` and nothing is live.
 private func queueWithHistory(_ first: IslandQueue.Entry, _ second: IslandQueue.Entry) -> IslandQueue {
@@ -64,7 +77,7 @@ struct IslandQueueHistoryTests {
         #expect(queue.pendingCount == 1, "the badge counts the live arrival")
         #expect(queue.trackedRecordIDs.contains(3), "the held arrival is checked against the store")
 
-        _ = queue.collapse()
+        _ = queue.dismiss()
         #expect(!queue.isHistoryList)
         #expect(queue.queued.map(\.recordID) == [3])
         _ = queue.presentNext()
@@ -118,18 +131,52 @@ struct IslandQueueHistoryTests {
         #expect(queue.queued.isEmpty)
     }
 
-    @Test("The live list collapses back to its pill")
-    func liveListCollapses() {
+    @Test("A row that came while the screen was locked keeps its place in the open list")
+    func rowFromTheLockKeepsItsPlace() {
         var queue = IslandQueue()
-        _ = queue.present(entry(1))
-        _ = queue.present(entry(2, at: 1))
         _ = queue.showList()
-        #expect(!queue.isHistoryList)
+        _ = queue.setPaused(true)
+        _ = queue.present(entry(1))
+        _ = queue.setPaused(false)
+        #expect(queue.rows.map(\.recordID) == [1], "the list draws it at once")
+        let change = queue.present(entry(2, at: 1))
+        #expect(change == [.queue, .showing])
+        #expect(queue.phase == .expanded, "the list stays a list")
         #expect(queue.rows.map(\.recordID) == [1, 2])
-        _ = queue.collapse()
-        #expect(queue.phase == .collapsed)
-        #expect(queue.current?.recordID == 1)
-        #expect(queue.pendingCount == 1)
+    }
+
+    /// The window can only turn into a banner from these two. One banner never replaces
+    /// another in place, and a list with rows never shrinks to a banner.
+    @Test("A banner comes up from nothing or takes over the empty list", arguments: 1...20 as ClosedRange<UInt64>)
+    func bannerComesFromNothing(seed: UInt64) {
+        var numbers = SeededNumbers(state: seed)
+        var queue = IslandQueue()
+        var banners = 0
+        for step in 0..<500 {
+            let before = queue.phase
+            let wasEmpty = queue.rows.isEmpty
+            let id = Int64.random(in: 1...8, using: &numbers)
+            let change: IslandQueue.Change
+            switch Int.random(in: 0..<13, using: &numbers) {
+            case 0, 1, 2: change = queue.present(entry(id, id.isMultiple(of: 2) ? "com.apple.mail" : "com.apple.Safari", at: Double(step)))
+            case 3: change = queue.expand()
+            case 4: change = queue.showList()
+            case 5:
+                queue.beginDismiss()
+                change = []
+            case 6: change = queue.dismiss()
+            case 7: change = queue.remove { $0.recordID == id }
+            case 8: change = queue.removeVanished(recordIDs: [id])
+            case 9: change = queue.setPaused(true)
+            case 10: change = queue.setPaused(false)
+            case 11: change = queue.presentNext()
+            default: change = queue.clearAll()
+            }
+            guard change.contains(.showing), queue.phase == .collapsed else { continue }
+            banners += 1
+            #expect(before == .hidden || (before == .expanded && wasEmpty))
+        }
+        #expect(banners > 10, "the steps bring up banners at all")
     }
 
     @Test("With nothing ever shown the gesture opens an empty list")
@@ -244,6 +291,25 @@ struct IslandQueueLiveListTests {
         _ = queue.present(entry(1))
         let change = queue.present(entry(2, at: 1))
         #expect(change == .queue)
+    }
+
+    @Test("A row that leaves the store redraws the island only when the list draws it")
+    func vanishedRowBehindPillOnlyQueues() {
+        var queue = IslandQueue()
+        for id in 1...3 { _ = queue.present(entry(Int64(id), at: Double(id))) }
+        #expect(queue.removeVanished(recordIDs: [3]) == .queue, "behind a pill nothing on screen changed")
+        _ = queue.showList()
+        #expect(queue.removeVanished(recordIDs: [2]) == [.queue, .showing])
+        #expect(queue.rows.map(\.recordID) == [1])
+    }
+
+    @Test("Opening the sender of a banner leaves nothing in the history")
+    func openingSenderOfBannerForgetsIt() {
+        var queue = IslandQueue()
+        _ = queue.present(entry(1, "com.apple.mail"))
+        _ = queue.remove { $0.notification.bundleIdentifier == "com.apple.mail" }
+        #expect(queue.phase == .hidden)
+        #expect(queue.history.isEmpty, "it has been read")
     }
 
     @Test("Closing the live list replays none of the rows it showed")
@@ -449,6 +515,18 @@ struct ClearOneRowTests {
         #expect(!change.isEmpty)
         #expect(rowIDs(queue) == [1, 3])
         #expect(queue.phase == .expanded)
+    }
+
+    @Test("The top row cleared in a live list does not come back when the list opens again")
+    func topRowOfLiveList() {
+        var queue = IslandQueue()
+        for id in 1...3 { _ = queue.present(entry(Int64(id), at: Double(id))) }
+        _ = queue.showList()
+        _ = queue.remove { $0.recordID == 1 }
+        #expect(queue.history.isEmpty)
+        _ = queue.dismiss()
+        _ = queue.showList()
+        #expect(rowIDs(queue) == [2, 3])
     }
 
     @Test("A row cleared in the history list leaves the history without it")

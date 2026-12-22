@@ -73,7 +73,7 @@ enum NotificationOpener {
             _ = try await NSWorkspace.shared.openApplication(at: app, configuration: activating)
             logger.notice("opened \(sender, privacy: .private)")
         } catch {
-            logger.error("open failed for \(sender, privacy: .private): \(error.localizedDescription, privacy: .public)")
+            logger.error("open failed for \(sender, privacy: .private): \(error.localizedDescription, privacy: .private)")
         }
     }
 

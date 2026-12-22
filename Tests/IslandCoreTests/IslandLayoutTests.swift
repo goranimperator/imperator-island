@@ -50,6 +50,28 @@ struct IslandLayoutTests {
         #expect(IslandLayout.visibleRowChoices.contains(IslandLayout.defaultVisibleRows))
     }
 
+    @Test("A point finds its row, and the gap between two rows finds none")
+    func rowUnderPoint() {
+        let pitch = IslandLayout.rowPitch
+        for row in 0..<20 {
+            let top = CGFloat(row) * pitch
+            #expect(IslandLayout.rowIndex(at: top, count: 20) == row)
+            #expect(IslandLayout.rowIndex(at: top + IslandLayout.queueRowHeight - 1, count: 20) == row)
+            #expect(IslandLayout.rowIndex(at: top + IslandLayout.queueRowHeight + 1, count: 20) == nil)
+        }
+        #expect(IslandLayout.rowIndex(at: -1, count: 20) == nil)
+        #expect(IslandLayout.rowIndex(at: 20 * pitch, count: 20) == nil, "past the last row")
+        #expect(IslandLayout.rowIndex(at: 0, count: 0) == nil)
+    }
+
+    @Test("A row is built once the view, or the place under it, has got to it, however long the scroll")
+    func reachedRows() {
+        let pitch = IslandLayout.rowPitch
+        let view = 8 * pitch
+        let reached = (-20..<16).filter { IslandLayout.isReached(rowTop: CGFloat($0) * pitch, viewHeight: view) }
+        #expect(reached == Array(-20...8))
+    }
+
     @Test("Only the offered row counts are kept")
     func onlyOfferedRowCountsAreKept() {
         for rows in IslandLayout.visibleRowChoices {

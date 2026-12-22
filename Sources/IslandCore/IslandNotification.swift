@@ -95,26 +95,27 @@ public enum RelativeAge {
 /// A temporary banner draws a title of at most two lines and a body of at most
 /// four, then cuts the rest. The island cuts the headline to one line, the text under
 /// it to two in a banner and one in a list row.
-public enum NotificationText {
+enum NotificationText {
     /// Caps that only stop a pathological string from being measured and laid out.
     /// The visible cut is the line limit in the views, which ends the text with an
     /// ellipsis, so these sit far above what a banner can show.
-    public static let collapsedTitleCharacters = 160
-    public static let collapsedBodyCharacters = 300
+    static let collapsedTitleCharacters = 160
+    static let collapsedBodyCharacters = 300
 
-    /// Flattens newlines and cuts at a character budget, so a banner is never asked to
-    /// lay out a runaway string. Ends with an ellipsis like the system.
-    public static func summary(_ text: String, limit: Int = collapsedBodyCharacters) -> String {
+    /// Puts the lines after each other, one space apart, and cuts at a character budget, so a
+    /// banner is never asked to lay out a runaway string. Ends with an ellipsis like the system.
+    static func summary(_ text: String, limit: Int = collapsedBodyCharacters) -> String {
         let flat = text
-            .components(separatedBy: .newlines)
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
             .joined(separator: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
         guard flat.count > limit else { return flat }
         let cut = flat.index(flat.startIndex, offsetBy: limit)
         return flat[..<cut].trimmingCharacters(in: .whitespaces) + "\u{2026}"
     }
 
-    public static func clippedTitle(_ text: String) -> String {
+    static func clippedTitle(_ text: String) -> String {
         summary(text, limit: collapsedTitleCharacters)
     }
 }

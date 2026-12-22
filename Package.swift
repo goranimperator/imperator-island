@@ -16,8 +16,7 @@ let package = Package(
     // `make bundle` sets it: see SDK_STAMP in the Makefile.
     platforms: [.macOS("27.3")],
     products: [
-        .executable(name: "ImperatorIsland", targets: ["ImperatorIslandApp"]),
-        .library(name: "IslandCore", targets: ["IslandCore"])
+        .executable(name: "ImperatorIsland", targets: ["ImperatorIslandApp"])
     ],
     targets: [
         .target(
@@ -38,6 +37,12 @@ let package = Package(
             dependencies: ["IslandCore"],
             path: "Tests/IslandCoreTests",
             swiftSettings: modern
+        ),
+        .testTarget(
+            name: "ImperatorIslandAppTests",
+            dependencies: ["ImperatorIslandApp", "IslandCore"],
+            path: "Tests/ImperatorIslandAppTests",
+            swiftSettings: modern + [.defaultIsolation(MainActor.self)]
         )
     ]
 )

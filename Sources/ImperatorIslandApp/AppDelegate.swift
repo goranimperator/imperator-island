@@ -8,7 +8,7 @@ import os
 @Observable
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    var state: NotificationWatcher.State = .starting {
+    var state: StoreReader.State = .starting {
         didSet { model?.storeProblem = state.problem }
     }
     /// Notifications waiting that nobody has seen, for the menu bar badge.
@@ -18,7 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     var model: IslandModel?
     var island: IslandController?
-    private var watcher = NotificationWatcher()
+    private let watcher = NotificationWatcher()
     private var statusItemController: StatusItemController?
     private var settingsWindow: NSWindow?
     private var repeats = RepeatFilter()
@@ -81,6 +81,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.model?.setPaused(!visible)
         }
         AccessibilityAccess.shared.start()
+        // Asked for now, so the switch is right the first time the panel opens.
+        _ = LaunchAtLogin.shared
         observeAppActivations()
         startWatcher()
         UpdateChecker.shared.start()
@@ -97,7 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// A notification the app makes up, with a fresh negative id. No store row carries
     /// a negative id, so the reader never checks it against the store and never removes
     /// it, and a fresh one per call keeps the island's per id measurements apart.
-    func probeNotification(
+    func madeUpNotification(
         bundleIdentifier: String = "com.apple.mail",
         title: String,
         subtitle: String = "",
@@ -156,9 +158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         logger.notice("dismiss: \(bundleIdentifier, privacy: .private) came to the front")
     }
 
-    func startWatcher() {
-        watcher.stop()
-        watcher = NotificationWatcher()
+    private func startWatcher() {
         let handler: NotificationWatcher.NotificationHandler = { [weak self] incoming in
             self?.ingest(incoming)
         }
@@ -217,7 +217,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func testNotification() {
         // An app that exists on every Mac, so the test shows a real icon and a real name
         // rather than the generic document slot.
-        let sample = probeNotification(
+        let sample = madeUpNotification(
             title: "Bounce finished",
             body: "Song: Imperator Theme. Bounce to /Users/Shared/Bounces took 42 seconds."
         )
@@ -282,12 +282,4 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItemController?.open()
     }
     #endif
-
-    func openFullDiskAccess() {
-        FullDiskAccess.openPrivacySettings()
-    }
-
-    func openNotificationSettings() {
-        FullDiskAccess.openNotificationSettings()
-    }
 }

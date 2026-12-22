@@ -19,8 +19,8 @@ public enum IslandGeometry {
         )
     }
 
-    /// Whether the panel is roomy enough for the content it is showing. The debug
-    /// assertion in 5.3 is this question, asked once per frame.
+    /// Whether the panel is roomy enough for the content it is showing. `assertionTick` in
+    /// `IslandController` asks this once per frame while the window moves.
     public static func holds(content: CGSize, in panel: CGSize, tolerance: CGFloat = 0.5) -> Bool {
         content.width <= panel.width + tolerance && content.height <= panel.height + tolerance
     }

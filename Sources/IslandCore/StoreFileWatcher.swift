@@ -116,7 +116,10 @@ public final class StoreFileWatcher: @unchecked Sendable {
             eventMask: events,
             queue: queue
         )
-        source.setEventHandler { [unowned source] in handler(source.data) }
+        // Weak: an event can already be on its way when the watcher lets go of the source.
+        source.setEventHandler { [weak source] in
+            if let source { handler(source.data) }
+        }
         source.setCancelHandler { close(descriptor) }
         source.activate()
         return OpenFile(source: source, inode: info.st_ino)

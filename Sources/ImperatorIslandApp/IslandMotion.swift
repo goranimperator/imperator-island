@@ -55,8 +55,7 @@ enum IslandMotion {
     /// pill drops the last 10 pt as it appears and lifts the same 10 pt when it leaves.
     static let entryLift: CGFloat = 10
     static let reduceMotion = Animation.linear(duration: 0.12)
-    /// Where a swiped row comes to rest. A little bounce, which is the spring that the
-    /// rubber band pulls back with.
+    /// How a released row comes to rest, with a little bounce.
     static let swipeSpring = Animation.spring(response: 0.34, dampingFraction: 0.78)
 
     /// The island's curve, or a short fade when the system asks for less motion. Every view
@@ -64,10 +63,13 @@ enum IslandMotion {
     static func animation(reduceMotion: Bool) -> Animation {
         reduceMotion ? Self.reduceMotion : animation
     }
+
+    static func swipe(reduceMotion: Bool) -> Animation {
+        reduceMotion ? Self.reduceMotion : swipeSpring
+    }
 }
 
 enum IslandMetrics {
-    static let collapsedWidth: CGFloat = IslandLayout.bannerWidth
     /// The tallest a collapsed banner gets: a headline and two lines under it.
     static let collapsedHeight: CGFloat = IslandLayout.bannerMaxHeight
     static let topMargin: CGFloat = 11

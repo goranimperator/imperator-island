@@ -22,8 +22,6 @@ public struct PillClickState: Sendable {
 
     public init() {}
 
-    public var isWaiting: Bool { waiting }
-
     /// A click on the pill, with the event's click count.
     public mutating func click(count: Int, doubleClickInterval: TimeInterval) -> PillClickDecision {
         if count >= 2 {

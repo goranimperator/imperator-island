@@ -23,17 +23,20 @@ SDK_STAMP    = -Xlinker -platform_version -Xlinker macos -Xlinker $(MIN_MACOS) -
 # grant then has to be given again after every rebuild.
 SIGN_IDENTITY ?= Imperator Dev
 # `make bundle PROBES=1` compiles in the developer probe flags (--probe-*, --samples,
-# --gallery, --settings, --panel). A release never has them: see Sources/ImperatorIslandApp/Probes.swift.
+# --gallery, --settings, --panel). A release never has them, `ship-check` sees to that: see
+# Sources/ImperatorIslandApp/Probes.swift.
 PROBE_FLAGS = $(if $(PROBES),-Xswiftc -DPROBES)
 # The hardened runtime keeps other programs from loading their code into this one, which
 # would then read everything that Full Disk Access opens.
 CODESIGN      = codesign --force --options runtime --sign "$(SIGN_IDENTITY)"
 
 NOTES ?= Imperator Island shows incoming notifications as a pill that grows out of the \
-menu bar, with the whole list one gesture away. When another app comes to the front, \
-the menu bar panel now closes and stays closed until you click the icon again. It \
-opens and closes at once, with no animation, like the menu bar panels of macOS. The \
-copyright line in About is easier to read.
+menu bar, with the whole list one gesture away. A full list now opens about twice as \
+fast. A click works anywhere on a row and anywhere on its Clear button, and a mouse \
+drag that ends on Clear only moves the row. VoiceOver can reach every row before the \
+list scrolls. The top row no longer comes back after you clear it. The update check now \
+reads version numbers with four parts, and refuses a link that leads anywhere but to \
+this app's releases.
 GATEKEEPER = Signed with a self-signed certificate and not notarized, so \
 Gatekeeper blocks the first launch: open the app once, choose Done, then choose Open \
 Anyway in System Settings, Privacy & Security, or run \
@@ -41,7 +44,7 @@ Anyway in System Settings, Privacy & Security, or run \
 Grant Full Disk Access to the app once, then relaunch it.
 RELEASE_NOTES = $(NOTES) $(GATEKEEPER)
 
-.PHONY: build test bundle run desktop install uninstall clean identity-check dist
+.PHONY: build test bundle run desktop install uninstall clean identity-check ship-check dist
 
 build:
 	swift build $(PROBE_FLAGS)
@@ -101,11 +104,17 @@ uninstall:
 clean:
 	rm -rf .build build dist
 
+# A probe flag can empty the real Notification Center, and an ad hoc signature drops every
+# user's Full Disk Access grant, so neither may leave this Mac.
+ship-check:
+	@test -z "$(PROBES)" || { echo "PROBES is set: a release never has the probe flags."; exit 1; }
+	@test "$(SIGN_IDENTITY)" != "-" || { echo "SIGN_IDENTITY=- signs ad hoc: a release needs a certificate."; exit 1; }
+
 # Build a distributable zip for Apple silicon. Touches nothing in git, nothing on the remote.
 # The version goes into the built bundle only, not into the source plist, so a test zip
 # reports the version it will ship as without dirtying the working tree. Editing the
 # plist breaks the signature, so the bundle is signed again.
-dist: check-version
+dist: check-version ship-check $(if $(RELEASE_TESTED),,test)
 	$(MAKE) bundle
 	@mkdir -p $(DIST)
 	rm -f "$(ZIP)"
@@ -123,3 +132,6 @@ dist: check-version
 # release with the zip attached. Irreversible: only on Goran's word. `make dist` first,
 # and test the zip.
 include imperator.mk
+# The tests run once, before the version is stamped: the `dist` inside `release` leaves them out.
+release: export RELEASE_TESTED = 1
+release: ship-check test

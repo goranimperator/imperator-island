@@ -8,9 +8,8 @@ import Foundation
 /// alone; clearing them reset every app's notification settings and left usernoted unable
 /// to read its own store.
 ///
-/// Every step blocks: tools are waited for, SQLite waits for its lock and the daemon gets
-/// time to settle. So `run` is `@concurrent` and never runs on the caller's actor, which
-/// for Clear all is the main actor.
+/// SQLite waits for its lock, so `run` is `@concurrent` and never runs on the caller's actor,
+/// which for Clear all is the main actor.
 public struct NotificationCenterReset: Sendable {
     public enum Outcome: Equatable, Sendable {
         case cleared(rowsLeft: Int)
@@ -22,7 +21,7 @@ public struct NotificationCenterReset: Sendable {
     public struct System: Sendable {
         public var locate: @Sendable () -> NotificationDatabase.Location
         /// Runs a tool to completion: its exit status and standard output.
-        public var run: @Sendable (_ path: String, _ arguments: [String]) -> (status: Int32, output: String)
+        public var run: @Sendable (_ path: String, _ arguments: [String]) async -> (status: Int32, output: String)
         public var isAlive: @Sendable (_ pid: Int32) -> Bool
         public var delete: @Sendable (NotificationDatabase) throws -> Void
         public var count: @Sendable (NotificationDatabase) throws -> Int
@@ -31,7 +30,7 @@ public struct NotificationCenterReset: Sendable {
 
         public init(
             locate: @escaping @Sendable () -> NotificationDatabase.Location,
-            run: @escaping @Sendable (_ path: String, _ arguments: [String]) -> (status: Int32, output: String),
+            run: @escaping @Sendable (_ path: String, _ arguments: [String]) async -> (status: Int32, output: String),
             isAlive: @escaping @Sendable (_ pid: Int32) -> Bool,
             delete: @escaping @Sendable (NotificationDatabase) throws -> Void,
             count: @escaping @Sendable (NotificationDatabase) throws -> Int,
@@ -51,7 +50,7 @@ public struct NotificationCenterReset: Sendable {
         public static func live(log: @escaping @Sendable (String) -> Void) -> System {
             System(
                 locate: { NotificationDatabase.resolve() },
-                run: { path, arguments in ProcessRunner.run(path, arguments) },
+                run: { path, arguments in await ProcessRunner.run(path, arguments) },
                 isAlive: { pid in kill(pid, 0) == 0 || errno == EPERM },
                 delete: { database in try database.deleteAllRecords() },
                 count: { database in try database.recordCount() },
@@ -124,8 +123,8 @@ public struct NotificationCenterReset: Sendable {
     /// precondition: the delete is one transaction either way, and the restart that follows
     /// reloads whatever daemon is up from the cleared store.
     private func stopDaemon() async {
-        let before = daemonProcesses()
-        if system.run("/usr/bin/killall", ["usernoted"]).status != 0 {
+        let before = await daemonProcesses()
+        if await system.run("/usr/bin/killall", ["usernoted"]).status != 0 {
             system.log("clear: usernoted was not running")
         }
         for _ in 0..<20 {
@@ -138,70 +137,87 @@ public struct NotificationCenterReset: Sendable {
     /// False when the daemon could not be started, which the caller must report instead
     /// of leaving the Mac without notifications.
     private func startDaemon() async -> Bool {
-        let kickstart = system.run("/bin/launchctl", ["kickstart", "-k", "gui/\(getuid())/com.apple.usernoted"]).status
-        _ = system.run("/usr/bin/killall", ["NotificationCenter"])
+        let kickstart = await system.run("/bin/launchctl", ["kickstart", "-k", "gui/\(getuid())/com.apple.usernoted"]).status
+        _ = await system.run("/usr/bin/killall", ["NotificationCenter"])
         if kickstart == 0 { return true }
         // kickstart can report a failure while the daemon is already back up. Ask the
         // system whether it is running before telling the user the clear failed.
         system.log("clear: kickstart reported \(kickstart), checking the daemon")
         for _ in 0..<10 {
-            if !daemonProcesses().isEmpty { return true }
+            if await !daemonProcesses().isEmpty { return true }
             await system.sleep(.milliseconds(200))
         }
         return false
     }
 
     /// This user's usernoted processes.
-    private func daemonProcesses() -> [Int32] {
-        system.run("/usr/bin/pgrep", ["-x", "-U", String(getuid()), "usernoted"]).output
+    private func daemonProcesses() async -> [Int32] {
+        await system.run("/usr/bin/pgrep", ["-x", "-U", String(getuid()), "usernoted"]).output
             .split(whereSeparator: \.isNewline)
             .compactMap { Int32($0.trimmingCharacters(in: .whitespaces)) }
     }
 }
 
-/// Runs a tool to completion, or for `timeout` seconds. Blocks the calling thread, which
-/// is why only `NotificationCenterReset.run`, off the main actor, calls it. A tool that
-/// hangs is ended, so Clear all cannot wait forever for `launchctl`; its status is then
-/// `ProcessRunner.timedOut`.
+/// Runs a tool to completion, or for as long as `timeout`, and holds no thread meanwhile. A
+/// tool that hangs is ended, so Clear all cannot wait forever for `launchctl`; its status is
+/// then `ProcessRunner.timedOut`.
 enum ProcessRunner {
     static let timedOut: Int32 = -2
 
-    static func run(_ path: String, _ arguments: [String], timeout: TimeInterval = 10) -> (status: Int32, output: String) {
+    static func run(
+        _ path: String, _ arguments: [String], timeout: Duration = .seconds(10)
+    ) async -> (status: Int32, output: String) {
         let process = Process()
         process.executableURL = URL(filePath: path, directoryHint: .checkFileSystem)
         process.arguments = arguments
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
+        // Set before the start, or a quick tool could be done before anyone listens.
+        let (exits, exited) = AsyncStream.makeStream(of: Int32.self)
+        process.terminationHandler = {
+            exited.yield($0.terminationStatus)
+            exited.finish()
+        }
         do {
             try process.run()
         } catch {
             return (-1, "")
         }
-        let timeoutFlag = TimeoutFlag()
-        let running = process
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout) {
-            guard running.isRunning else { return }
-            timeoutFlag.set()
-            running.terminate()
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) {
-                if running.isRunning { kill(running.processIdentifier, SIGKILL) }
+
+        let deadline = Task {
+            // A clock that stands still while the Mac sleeps, as the tool does.
+            guard (try? await Task.sleep(for: timeout, clock: .suspending)) != nil, process.isRunning else { return false }
+            process.terminate()
+            if (try? await Task.sleep(for: .seconds(2), clock: .suspending)) != nil, process.isRunning {
+                kill(process.processIdentifier, SIGKILL)
             }
+            return true
         }
         // Read before waiting: a tool that fills the pipe would otherwise wait for a
         // reader that is itself waiting for the tool.
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        let status = timeoutFlag.isSet ? timedOut : process.terminationStatus
-        return (status, String(decoding: data, as: UTF8.self))
+        let output = await contents(of: pipe.fileHandleForReading)
+        var status: Int32 = -1
+        for await exit in exits { status = exit }
+        deadline.cancel()
+        return (await deadline.value ? timedOut : status, output)
     }
-}
 
-private final class TimeoutFlag: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value = false
-
-    var isSet: Bool { lock.withLock { value } }
-
-    func set() { lock.withLock { value = true } }
+    /// Everything written to the pipe until its last writer closes it.
+    private static func contents(of handle: FileHandle) async -> String {
+        let (chunks, chunk) = AsyncStream.makeStream(of: Data.self)
+        // `handle` and not `$0`: held here, it stays open until the end is read.
+        handle.readabilityHandler = { _ in
+            let data = handle.availableData
+            guard data.isEmpty else {
+                chunk.yield(data)
+                return
+            }
+            handle.readabilityHandler = nil
+            chunk.finish()
+        }
+        var output = Data()
+        for await data in chunks { output.append(data) }
+        return String(decoding: output, as: UTF8.self)
+    }
 }

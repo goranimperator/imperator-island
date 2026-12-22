@@ -66,7 +66,7 @@ There is no per app switch. System Settings decides which apps may send notifica
 
 ## The notification list
 
-The list shows what is queued and what the island has already shown. Each row is a headline and one line of text. It keeps the last 20 shown entries, in the order they arrived, so the gesture has something to open after a banner has collapsed. An entry stays when its notification is cleared in Notification Center, and goes when its app comes to the front. Opening an entry opens its app and drops the entry; Clear all drops everything at once. Swipe a row left to clear that one row: it leaves the list and the history, and the notification stays in Notification Center, which only Clear all empties. The swipe resists like a scroll view that is pulled past its edge, and the row clears when it is let go 60 % across, or a fast swipe would coast it that far. Closing the list does not replay the entries as banners. With nothing to show it opens as `No notifications` in a glass island the size of a row, with no Clear all button. Without Full Disk Access it says that instead, and a click opens Settings.
+The list shows what is queued and what the island has already shown. Each row is a headline and one line of text. It keeps the last 20 shown entries, in the order they arrived, so the gesture has something to open after a banner has collapsed. An entry stays when its notification is cleared in Notification Center, and goes when its app comes to the front. Opening an entry opens its app and drops the entry; Clear all drops everything at once. Swipe a row left to clear that one row: it leaves the list and the history, and the notification stays in Notification Center, which only Clear all empties. The row clears when you let go 60 % across, or when a fast swipe would coast it that far. Closing the list does not replay the entries as banners. With nothing to show it opens as `No notifications` in a glass island the size of a row, with no Clear all button. Without Full Disk Access it says that instead, and a click opens Settings.
 
 Every banner and row is real Liquid Glass, 356 points wide, in the background chosen in Settings. What is specific to this app:
 
@@ -147,7 +147,7 @@ Expect `minos 27.3` and `sdk 27.3`.
 swift test
 ```
 
-The suite covers the store reader against a fixture database with the real schema, the plist decode, the queue and history rules, the layout and hit shapes, the gesture and monitor rules, the Clear all sequence and the delete transaction, the menu bar glyph, release version comparison and the one time settings migration. The store is read into memory, never copied to disk, and a test compares that reading with SQLite's own. The live store is not read in tests: it needs Full Disk Access, which a test process has no business holding.
+The core suite reads a fixture database with the real schema. It covers what the reader decides after each read, the plist decode, the queue and history rules, the layout and hit shapes, and what a change asks of the window. It also covers the gesture and monitor rules, the Clear all sequence and the delete transaction, the menu bar glyph, and the answers of the update check. A smaller suite covers what the app does without a window: the trackpad swipe, Reduce Motion, Open at Login, a click on a row, what VoiceOver finds and says, and the app icons. The store is read into memory, never copied to disk, and a test compares that reading with SQLite's own. The live store is not read in tests: it needs Full Disk Access, which a test process has no business holding.
 
 Probe flags drive the island without a mouse. They exist only in a build made with `make bundle PROBES=1`, never in a release: `--samples` loads twenty made-up notifications in memory (`--samples 10` loads ten), `--gallery` opens a window with twenty banners, `--settings` opens Settings, `--panel` opens the menu bar panel, and `--probe-overlap`, `--probe-list`, `--probe-rows`, `--probe-morph`, `--probe-store` and `--probe-pill-height` run one scenario and exit. `--probe-swipe` holds four rows in four swipe states, `--probe-swipe-live` reports where the rows are and how far each is swiped, and `--probe-clear-row` clears the second row as a full swipe does. `--probe-press` takes the sender's bundle identifier, its name and the notification's id in Notification Center, opens that notification the way a click does, and exits. `--probe-clear` clears the real Notification Center, so use it with care.
 
@@ -170,15 +170,16 @@ make dist VERSION=x.y.z
 make release VERSION=x.y.z
 ```
 
-`dist` builds a zip for Apple silicon in `dist/` and touches nothing in git. `release` bumps the version, commits, tags, pushes and publishes the GitHub release. It needs the [GitHub CLI](https://cli.github.com) signed in, and everything is checked before anything changes: no uncommitted changes and no untracked file in `Sources` or `Resources`, the branch `main`, a version `x.y.z` or `x.y.z.w` newer than the last tag, and neither the tag nor the release already there. The `check-version` and `release` targets live in `imperator.mk`, the release part every Imperator app shares. Tags are `v` plus the version (`v1.0.0`, or `v1.0.0.1` for a small fix).
+Both run the tests first, and refuse an ad hoc signature and a build with the probe flags. `dist` builds a zip for Apple silicon in `dist/` and touches nothing in git. `release` bumps the version, commits, tags, pushes and publishes the GitHub release. It needs the [GitHub CLI](https://cli.github.com) signed in, and everything is checked before anything changes: no uncommitted changes and no untracked file in `Sources` or `Resources`, the branch `main`, a version `x.y.z` or `x.y.z.w` newer than the last tag, and neither the tag nor the release already there. The `check-version` and `release` targets live in `imperator.mk`, the release part every Imperator app shares. Tags are `v` plus the version (`v1.0.0`, or `v1.0.0.1` for a small fix).
 
 ## Layout
 
 | Path | What it holds |
 |---|---|
-| `Sources/IslandCore` | Queue rules, store reader, Clear all sequence, layout and hit shapes, gesture and monitor helpers, release version. Testable without a window server. |
+| `Sources/IslandCore` | Queue rules, store reader, Clear all sequence, layout and hit shapes, window decisions, gesture and monitor helpers, release version and update answer. Testable without a window server. |
 | `Sources/ImperatorIslandApp` | AppKit and SwiftUI shell: island panel, status item, menu, settings, About, update check. |
 | `Tests/IslandCoreTests` | Swift Testing suites for the core. |
+| `Tests/ImperatorIslandAppTests` | Suites for the parts of the app that need no window. |
 | `Resources` | `Info.plist` and the app icon. |
 | `imperator.mk` | The release targets every Imperator app shares, copied from the brandbook. |
 

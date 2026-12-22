@@ -36,6 +36,15 @@ struct StoreFileWatcherTests {
         queue.sync { watcher.start() }
     }
 
+    /// A new file is opened when the folder reports it, which can be an event after the first.
+    private func opensEveryFile(_ watcher: StoreFileWatcher) async throws -> Bool {
+        for _ in 0..<200 {
+            if queue.sync(execute: { watcher.seesEveryWrite }) { return true }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        return false
+    }
+
     @Test("A new row is reported while it is only in the write ahead log")
     func rowInTheLogIsReported() async throws {
         let before = try FileManager.default.attributesOfItem(atPath: store.url.path)[.modificationDate] as? Date
@@ -62,7 +71,7 @@ struct StoreFileWatcherTests {
             try store.exec("CREATE TABLE record (rec_id INTEGER PRIMARY KEY, app_id INTEGER, data BLOB, delivered_date REAL, presented INTEGER)")
         }
         #expect(replaced)
-        #expect(queue.sync { watcher.seesEveryWrite })
+        #expect(try await opensEveryFile(watcher))
         #expect(try await changes.arrive { try store.insert(1...1) })
     }
 
@@ -91,8 +100,7 @@ struct StoreFileWatcherTests {
             try Data([1]).write(to: empty.appendingPathComponent("db"))
             try Data([1]).write(to: empty.appendingPathComponent("db-wal"))
         })
-        try await Task.sleep(for: .milliseconds(100))
-        #expect(queue.sync { watcher.seesEveryWrite })
+        #expect(try await opensEveryFile(watcher))
         queue.sync { watcher.stop() }
     }
 
@@ -138,7 +146,7 @@ struct StoreFileWatcherTests {
             try Data("new".utf8).write(to: log)
             try Data("other".utf8).write(to: folder.appendingPathComponent("db-shm"))
         })
-        #expect(queue.sync { moved.seesEveryWrite })
+        #expect(try await opensEveryFile(moved))
         #expect(try await changes.arrive {
             let handle = try FileHandle(forWritingTo: log)
             try handle.write(contentsOf: Data("row".utf8))
@@ -151,6 +159,28 @@ struct StoreFileWatcherTests {
         #expect(try await !changes.arrive(within: 400) {
             try Data([1]).write(to: store.folder.appendingPathComponent("something-else"))
         })
+    }
+
+    @Test("A watcher that goes away while a write is being reported does no harm")
+    func releasedDuringAnEvent() {
+        let url = store.url
+        // Several at once on the same file, so that a write comes at any moment of a watcher's
+        // life. One at a time seldom meets its end.
+        DispatchQueue.concurrentPerform(iterations: 8) { _ in
+            do {
+                let log = try FileHandle(forWritingTo: URL(fileURLWithPath: url.path + "-wal"))
+                let queue = DispatchQueue(label: "short")
+                for _ in 0..<500 {
+                    let short = StoreFileWatcher(databaseURL: url, queue: queue) { _ in }
+                    queue.sync { short.start() }
+                    try log.write(contentsOf: Data([1]))
+                }
+                queue.sync {}
+                try log.close()
+            } catch {
+                Issue.record(error)
+            }
+        }
     }
 
     @Test("Nothing is reported after a stop")
