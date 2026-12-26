@@ -14,7 +14,7 @@ final class IslandModel {
     typealias Item = IslandQueue.Entry
 
     /// What the Clear all button shows. The work itself lives outside the model, since
-    /// it stops a system daemon; the model only carries the state the button draws.
+    /// it is done in Notification Center; the model only carries the state the button draws.
     enum ClearState: Equatable {
         case idle
         case clearing
@@ -238,6 +238,9 @@ final class IslandModel {
 
     func finishClear(_ state: ClearState) {
         clearState = state
+        // An open list makes room for its Try again button, and takes the keyboard back from
+        // Notification Center.
+        if phase == .expanded { onChange?() }
     }
 
     /// Pops the next waiting item once the island has closed. No-op when something

@@ -46,12 +46,15 @@ enum NotificationOpener {
     private static func pressInNotificationCenter(_ notification: IslandNotification, appName: String) async -> Bool {
         let sender = notification.bundleIdentifier
         guard let id = notification.centerID else { return false }
-        guard NotificationCenterPress.isAllowed else {
+        guard NotificationCenterPanel.isAllowed else {
             logger.notice("no exact click for \(sender, privacy: .private): Accessibility is off")
             return false
         }
-        let right = NSScreen.screens.map(\.frame.maxX).max() ?? 0
-        switch await NotificationCenterPress.press(id, appName: appName, away: CGPoint(x: right + 200, y: 0)) {
+        guard !NotificationCenterClearer.isRunning else {
+            logger.notice("no exact click for \(sender, privacy: .private): Clear all is running")
+            return false
+        }
+        switch await NotificationCenterPress.press(id, appName: appName, away: ScreenGeometry.pastEveryScreen) {
         case .pressed:
             logger.notice("opened \(sender, privacy: .private) at the notification, by Notification Center")
             return true

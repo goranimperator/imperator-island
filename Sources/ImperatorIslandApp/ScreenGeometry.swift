@@ -15,6 +15,12 @@ enum ScreenGeometry {
         return NSScreen.screens.first { $0.frame.contains(point) } ?? NSScreen.main
     }
 
+    /// A point past every screen, measured from the top left as Accessibility does. A window
+    /// put there is not seen.
+    static var pastEveryScreen: CGPoint {
+        CGPoint(x: (NSScreen.screens.map(\.frame.maxX).max() ?? 0) + 200, y: 0)
+    }
+
     /// The tallest a window may be on this screen.
     static func maxWindowHeight(on screen: NSScreen?) -> CGFloat {
         (screen?.visibleFrame.height ?? 900) - verticalMargin

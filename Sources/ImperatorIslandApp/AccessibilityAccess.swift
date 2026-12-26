@@ -1,16 +1,16 @@
-import AppKit
 import ApplicationServices
 import Observation
 
 /// Accessibility is what macOS asks for before one app may press a button in another. The
-/// island needs it to press a notification in Notification Center, and for nothing else.
-/// Without it a click still opens the sending app.
+/// island needs it to press a notification and the Clear All button in Notification Center,
+/// and for nothing else. Without it a click still opens the sending app, and Clear all
+/// restarts Notification Center.
 @Observable
 @MainActor
 final class AccessibilityAccess {
     static let shared = AccessibilityAccess()
 
-    private(set) var isAllowed = NotificationCenterPress.isAllowed
+    private(set) var isAllowed = NotificationCenterPanel.isAllowed
     @ObservationIgnored private var token: NSObjectProtocol?
 
     /// macOS posts this when any app gains or loses Accessibility, a moment before the new
@@ -28,7 +28,7 @@ final class AccessibilityAccess {
     }
 
     func check() {
-        let allowed = NotificationCenterPress.isAllowed
+        let allowed = NotificationCenterPanel.isAllowed
         if isAllowed != allowed { isAllowed = allowed }
     }
 

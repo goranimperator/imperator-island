@@ -103,8 +103,8 @@ public struct NotificationDatabase: Sendable {
             return sqlite3_column_int64(statement, 0)
         }
 
-        /// How many rows the store holds right now. Clear all reads this back instead of
-        /// assuming the deletion worked, so the button can say the truth.
+        /// How many rows the store holds right now. `NotificationCenterReset` reads this back
+        /// instead of assuming the deletion worked, so the button can say the truth.
         public func recordCount() throws -> Int {
             let statement = try prepare("SELECT COUNT(*) FROM record")
             defer { sqlite3_finalize(statement) }
@@ -129,7 +129,12 @@ public struct NotificationDatabase: Sendable {
         /// Everything newer than `recordID`, oldest first. The cursor is the primary
         /// key and not the timestamp: several notifications can share a delivery
         /// second, and a timestamp cursor would drop all but one of them.
-        public func page(after recordID: Int64, limit: Int = PageBacklog.limit) throws -> Page {
+        ///
+        /// Rows that lie before `history`, by id and by time, have been passed already. They are
+        /// counted and left out. A row without a delivery time cannot be told apart, so it is kept.
+        public func page(
+            after recordID: Int64, history: ResumePoint? = nil, limit: Int = PageBacklog.limit
+        ) throws -> Page {
             let statement = try prepare("""
                 SELECT r.rec_id, r.data, r.delivered_date, a.identifier, \(presentedColumn)
                 FROM record r LEFT JOIN app a ON a.app_id = r.app_id
@@ -142,12 +147,19 @@ public struct NotificationDatabase: Sendable {
 
             var results: [IslandNotification] = []
             var rawRecords = 0
+            var oldRecords = 0
             var silenced = 0
             var newest: Int64?
             while try nextRow(statement) {
                 rawRecords += 1
                 let row = NotificationDatabase.notification(from: statement)
                 newest = row.recordID
+                let delivered = sqlite3_column_double(statement, 2)
+                if let history, row.recordID <= history.recordID,
+                   delivered > 0, delivered <= history.deliveredAt.timeIntervalSinceReferenceDate {
+                    oldRecords += 1
+                    continue
+                }
                 // macOS marks a row not presented when it hid the banner, which is
                 // what a Focus does. The row is still a real notification, and it is
                 // shown: a silent island under a Focus reads as a broken one, and the
@@ -160,6 +172,7 @@ public struct NotificationDatabase: Sendable {
             return Page(
                 items: results,
                 rawRecords: rawRecords,
+                oldRecords: oldRecords,
                 silencedRecords: silenced,
                 newestRecordID: newest
             )
@@ -267,12 +280,14 @@ public struct NotificationDatabase: Sendable {
         /// and nothing is dropped.
         public func read(
             after recordID: Int64,
+            history: ResumePoint? = nil,
             deliveredAfter date: Date,
             tracked: [Int64],
             limit: Int = PageBacklog.limit
         ) throws -> Read {
             try read(
                 after: recordID,
+                history: history,
                 deliveredAfter: date,
                 tracked: tracked,
                 limit: limit,
@@ -287,13 +302,14 @@ public struct NotificationDatabase: Sendable {
         /// them fail and see the page survive. Only the page can throw.
         func read(
             after recordID: Int64,
+            history: ResumePoint? = nil,
             deliveredAfter date: Date,
             tracked: [Int64],
             limit: Int,
             newerQuery: (Snapshot, Int64, Date, Int) throws -> [IslandNotification],
             missingQuery: (Snapshot, [Int64]) throws -> Set<Int64>
         ) throws -> Read {
-            let page = try page(after: recordID, limit: limit)
+            let page = try page(after: recordID, history: history, limit: limit)
 
             var newer: [IslandNotification] = []
             var newerFailed = false
@@ -315,6 +331,7 @@ public struct NotificationDatabase: Sendable {
 
             return Read(
                 page: page,
+                newestRecordID: page.newestRecordID ?? (try? maxRecordID()) ?? recordID,
                 newer: newer,
                 vanished: vanished,
                 newerFailed: newerFailed,
@@ -411,6 +428,8 @@ public struct NotificationDatabase: Sendable {
     public struct Page: Sendable {
         public let items: [IslandNotification]
         public let rawRecords: Int
+        /// Rows left out because they had been passed before.
+        public let oldRecords: Int
         /// Rows macOS recorded but never presented, which is what a Focus mode does.
         public let silencedRecords: Int
         /// Newest row in the store, presented or not, so the cursor can move past
@@ -421,6 +440,8 @@ public struct NotificationDatabase: Sendable {
     /// One snapshot for a whole read. See `Snapshot.read`.
     public struct Read: Sendable {
         public let page: Page
+        /// The newest row of the page, or of the whole store when nothing was above the position.
+        public let newestRecordID: Int64
         public let newer: [IslandNotification]
         public let vanished: Set<Int64>
         /// The delivery time query failed. The page is still good.
@@ -535,13 +556,6 @@ public struct NotificationDatabase: Sendable {
         } catch {
             throw error as? AccessError ?? Self.mapCopyError(error)
         }
-    }
-
-    /// Earlier builds copied the store to a temporary folder for each read, and left
-    /// the copy there when they were killed halfway. It holds the text of notifications, so
-    /// it is deleted.
-    public static func removeOldCopies(in folder: URL = FileManager.default.temporaryDirectory) {
-        try? FileManager.default.removeItem(at: folder.appending(path: "ImperatorIslandStore", directoryHint: .isDirectory))
     }
 
     private static let copyAttempts = 5

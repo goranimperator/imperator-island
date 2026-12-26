@@ -59,17 +59,6 @@ struct StoreSnapshotTests {
         #expect(throws: NotificationDatabase.AccessError.self) { try database.maxRecordID() }
     }
 
-    @Test("Old copies on disk are deleted, and nothing else is")
-    func oldCopiesAreDeleted() throws {
-        let manager = FileManager.default
-        let old = store.folder.appendingPathComponent("ImperatorIslandStore/some-read", isDirectory: true)
-        try manager.createDirectory(at: old, withIntermediateDirectories: true)
-        try Data("text".utf8).write(to: old.appendingPathComponent("db"))
-        NotificationDatabase.removeOldCopies(in: store.folder)
-        #expect(!manager.fileExists(atPath: old.deletingLastPathComponent().path))
-        #expect(manager.fileExists(atPath: store.url.path))
-    }
-
     /// Every state the daemon leaves the two files in: rows only in the log, a page written
     /// many times, rows deleted, a log that was started again over old frames, and a store
     /// that shrank. SQLite's own reading of the same files is the answer to match.

@@ -16,7 +16,7 @@ Download the zip from Releases, unpack it and move `Imperator Island.app` to `/A
 ## Permissions
 
 - **Full Disk Access**, to read the notification store. See below for why there is no other way. Required.
-- **Accessibility**, so a click opens the exact chat or message and not only the app. Optional: without it the app still opens, and a link in the notification is still followed.
+- **Accessibility**, so a click opens the exact chat or message and not only the app, and so Clear all does not have to restart Notification Center. Optional: without it the app still opens, a link in the notification is still followed, and Clear all makes the widgets on the desktop go away for a moment.
 - **Notifications**, asked once, and only when an update is found, to announce it.
 
 The update check is the only network request the app makes. It asks GitHub for the latest release once a day, sends nothing but the app name and version, and can be switched off in Settings. Nothing you are notified about leaves the Mac.
@@ -78,10 +78,10 @@ Every banner and row is real Liquid Glass, 356 points wide, in the background ch
 
 The Clear all button in the list clears at once, with no question first, and it cannot be undone. It clears the whole notification centre, not just the rows the island is holding.
 
-- The queue empties and the reader's cursor resets, so the next notification is shown instead of skipped.
-- The app's own delivered notifications are removed.
-- The notification daemon is stopped, the rows in its store are deleted in one transaction, and the daemon and Notification Center are started again. None of it runs on the main thread. If the rows cannot be deleted, all of them stay.
-- Two seconds later the store is read back. If a step failed, or rows are still there, the list says "Clear failed" with the reason, and an empty list has a Try again button.
+The queue empties first, and the app's own delivered notifications are removed. Then the island clears Notification Center in one of two ways. Neither runs on the main thread.
+
+1. **With Notification Center's own Clear All button.** The island opens the panel past the edge of the screen, presses the button and closes the panel again. Nothing restarts, and the widgets on the desktop stay where they are. The button takes only notifications that Notification Center has shown before, so the panel opens twice when there are new ones. It also leaves alerts, which stay in Notification Center until you answer them. For those the island chooses Clear All Notifications in the panel's menu, and that menu shows at the edge of the screen for a moment. All of it takes one to two seconds. The clock in the menu bar lights up meanwhile, and what you type goes to Notification Center until the panel closes. If you have Notification Center open, it closes first. If a banner of macOS is on screen, the island waits for it to go, for up to six seconds. This way needs Accessibility.
+2. **By a restart.** This is what happens when Accessibility is off, when an alert or a banner of macOS stays on screen, or when the first way fails. The notification daemon is stopped, the rows in its store are deleted in one transaction, and the daemon and Notification Center are started again. Notification Center also draws the widgets on the desktop, so they go away for a moment. If the rows cannot be deleted, all of them stay. The reader's cursor resets, so the next notification is shown instead of skipped. Two seconds later the store is read back. If a step failed, or rows are still there, the list says "Clear failed" with the reason, and an empty list has a Try again button.
 
 ## Settings
 
@@ -147,7 +147,7 @@ Expect `minos 27.3` and `sdk 27.3`.
 swift test
 ```
 
-The core suite reads a fixture database with the real schema. It covers what the reader decides after each read, the plist decode, the queue and history rules, the layout and hit shapes, and what a change asks of the window. It also covers the gesture and monitor rules, the Clear all sequence and the delete transaction, the menu bar glyph, and the answers of the update check. A smaller suite covers what the app does without a window: the trackpad swipe, Reduce Motion, Open at Login, a click on a row, what VoiceOver finds and says, and the app icons. The store is read into memory, never copied to disk, and a test compares that reading with SQLite's own. The live store is not read in tests: it needs Full Disk Access, which a test process has no business holding.
+The core suite reads a fixture database with the real schema. It covers what the reader decides after each read, the plist decode, the queue and history rules, the layout and hit shapes, and what a change asks of the window. It also covers the gesture and monitor rules, the Clear all sequence and the delete transaction, the menu bar glyph, and the answers of the update check. A smaller suite covers what the app does without a window: the trackpad swipe, Reduce Motion, Open at Login, a click on a row, which way Clear all takes and how it ends, what VoiceOver finds and says, and the app icons. The store is read into memory, never copied to disk, and a test compares that reading with SQLite's own. The live store is not read in tests: it needs Full Disk Access, which a test process has no business holding.
 
 Probe flags drive the island without a mouse. They exist only in a build made with `make bundle PROBES=1`, never in a release: `--samples` loads twenty made-up notifications in memory (`--samples 10` loads ten), `--gallery` opens a window with twenty banners, `--settings` opens Settings, `--panel` opens the menu bar panel, and `--probe-overlap`, `--probe-list`, `--probe-rows`, `--probe-morph`, `--probe-store` and `--probe-pill-height` run one scenario and exit. `--probe-swipe` holds four rows in four swipe states, `--probe-swipe-live` reports where the rows are and how far each is swiped, and `--probe-clear-row` clears the second row as a full swipe does. `--probe-press` takes the sender's bundle identifier, its name and the notification's id in Notification Center, opens that notification the way a click does, and exits. `--probe-clear` clears the real Notification Center, so use it with care.
 
@@ -155,12 +155,13 @@ Probe flags drive the island without a mouse. They exist only in a build made wi
 
 - Notifications are read, not intercepted. See above for latency and for why turning an app's notifications off silences the island too.
 - The history lives in memory, so it is gone when the app quits. On launch the app resumes from the last notification it read, at most twenty rows back. A notification that lands while the app is closed is shown when it opens again.
-- A record id is reused once the newest row has been removed, so the reader also asks for rows delivered after the last one it read, not only for rows above the cursor. It keeps that time between runs.
+- A record id is reused once the newest row has been removed, so the reader also asks for rows delivered after the last one it read, not only for rows above the cursor. It keeps that time between runs. When the newest rows are gone, the cursor follows the store down. Rows that a restarted daemon writes back are then told apart by their id and delivery time.
 - One read asks the store three questions on one snapshot: rows above the cursor, rows delivered after the last shown one, and which held rows are gone. If one of the last two fails, the read still delivers its page and the log names the failed query.
 - A notification without any text is not shown.
 - A Focus mode silences the banner, not the record. macOS still writes the row and marks it not presented, and the island shows it anyway. The same flag is set on banners that were drawn, which is why it is not used as a filter.
-- The exact click depends on how Notification Center is built, which is undocumented. If a macOS update changes it, a click opens the app instead, and the log (category `open`) says why.
-- While Notification Center is already open, or another banner of macOS is on screen, the island opens nothing: it presses the notification if it is there, and otherwise opens the app.
+- The exact click and the quiet Clear all depend on how Notification Center is built, which is undocumented. If a macOS update changes it, a click opens the app instead and Clear all restarts Notification Center. The log says why, in the categories `open` and `notifications`.
+- While Notification Center is already open, or another banner of macOS is on screen, a click does not open Notification Center: it presses the notification if it is there, and otherwise opens the app. While Clear all is running, a click stays out of Notification Center too: it follows the link in the notification, or opens the app.
+- Clear all also takes a notification that arrives just before or during it. macOS writes the store a few seconds after a notification arrives, so the island never shows one that is cleared before that.
 - The store format is undocumented. The parser accepts the known shapes and drops a record it cannot read rather than stalling the stream.
 
 ## Release

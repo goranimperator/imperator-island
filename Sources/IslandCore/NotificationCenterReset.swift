@@ -1,12 +1,13 @@
 import Darwin
 import Foundation
 
-/// Empties the whole notification centre. macOS has no API for that, so the route is the
-/// daemon: stop it, delete the notification rows in its store, start it again, restart the
-/// UI that draws the list, and then read the store back so the answer is counted and not
-/// assumed. App registrations and per app settings live in the same store and are left
-/// alone; clearing them reset every app's notification settings and left usernoted unable
-/// to read its own store.
+/// Empties the whole notification centre when its own Clear All button cannot be used. macOS
+/// has no API for that, so the route is the daemon: stop it, delete the notification rows in
+/// its store, start it again, restart the UI that draws the list, and then read the store
+/// back so the answer is counted and not assumed. That UI also draws the widgets on the
+/// desktop, so they go away for a moment. App registrations and per app settings live in the
+/// same store and are left alone; clearing them reset every app's notification settings and
+/// left usernoted unable to read its own store.
 ///
 /// SQLite waits for its lock, so `run` is `@concurrent` and never runs on the caller's actor,
 /// which for Clear all is the main actor.

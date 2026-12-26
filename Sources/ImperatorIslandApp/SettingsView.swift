@@ -90,7 +90,7 @@ struct SettingsView: View {
             }
             accessState(accessibility.isAllowed ? "Accessibility is on" : "Accessibility is off", isOn: accessibility.isAllowed)
             if !accessibility.isAllowed {
-                note("Lets a click open the exact chat. Without it, a click opens the app.")
+                note("Lets a click open the exact chat. Without it, a click opens the app, and Clear all makes the desktop widgets blink.")
                 ActionButton(title: "Open Accessibility") { accessibility.request() }
             }
         }

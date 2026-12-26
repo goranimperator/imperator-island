@@ -99,3 +99,32 @@ struct PressRowTests {
         #expect(click().isEmpty)
     }
 }
+
+@Suite("How a clear ends")
+struct ClearEndTests {
+    /// How often the island is asked to lay itself out again when a clear ends.
+    private func layouts(of model: IslandModel, when state: IslandModel.ClearState) -> Int {
+        var layouts = 0
+        model.onChange = { layouts += 1 }
+        model.finishClear(state)
+        return layouts
+    }
+
+    @Test("An open list is laid out again: it can need room for Try again, and it wants the keyboard back")
+    func openList() {
+        let model = ImperatorIslandAppTests.openList(1)
+        model.clearAll()
+        model.showList()
+        let height = model.listLayout.height
+        #expect(layouts(of: model, when: .failed("no answer")) == 1)
+        #expect(model.listLayout.height > height)
+        #expect(layouts(of: model, when: .idle) == 1)
+    }
+
+    @Test("A list that is closed stays closed")
+    func closedList() {
+        let model = ImperatorIslandAppTests.openList(1)
+        model.clearAll()
+        #expect(layouts(of: model, when: .failed("no answer")) == 0)
+    }
+}

@@ -53,7 +53,6 @@ nonisolated final class NotificationWatcher: @unchecked Sendable {
         started = true
         queue.async { [weak self] in
             guard let self else { return }
-            NotificationDatabase.removeOldCopies()
             self.files = NotificationDatabase.candidateURLs.first.map { url in
                 StoreFileWatcher(databaseURL: url, queue: self.queue) { [weak self] change in
                     if change == .folderReplaced { self?.reset() }
@@ -214,7 +213,7 @@ nonisolated final class NotificationWatcher: @unchecked Sendable {
         }
         if let read = outcome.read {
             let page = read.page
-            logger.info("store read: cursor \(outcome.position) newest \(page.newestRecordID ?? -1), \(page.rawRecords) rows, \(page.items.count) usable, \(page.silencedRecords) not presented")
+            logger.info("store read: cursor \(outcome.position) newest \(page.newestRecordID.map(String.init) ?? "none", privacy: .public), \(page.rawRecords) rows, \(page.items.count) usable, \(page.silencedRecords) not presented")
             // The page came back, so this is a good read. The extras are not retried: the next
             // read asks again.
             if read.newerFailed { logger.error("store read: the delivery time query failed, the page is kept") }
@@ -253,8 +252,9 @@ nonisolated final class NotificationWatcher: @unchecked Sendable {
         sleepTokens = [sleep, wake]
     }
 
-    /// After Clear all emptied the store, or the reader would wait above it for rows that never
-    /// come.
+    /// After the restart that emptied the store. The daemon can write old rows back, and none
+    /// of them is new. A store that Notification Center empties itself needs no word: the
+    /// reader follows it down.
     func resyncCursor() {
         queue.async { [weak self] in
             guard let self else { return }

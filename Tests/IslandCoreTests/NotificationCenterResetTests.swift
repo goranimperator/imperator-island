@@ -4,7 +4,7 @@ import Synchronization
 import Testing
 @testable import IslandCore
 
-/// Clear all stops a system daemon, so its order matters as much as its result: the
+/// The reset stops a system daemon, so its order matters as much as its result: the
 /// daemon must come back whatever fails, and none of the waiting may happen on the main
 /// thread. These run the sequence against a fake system.
 @Suite("Notification Center reset")

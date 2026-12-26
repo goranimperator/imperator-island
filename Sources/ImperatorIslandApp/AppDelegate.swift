@@ -227,19 +227,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - Clear all
 
     /// Clear all. The list button lands here, with no question first. The queue empties at once and the notification centre
-    /// follows off the main thread; the button then says what the store says.
+    /// follows off the main thread; the list then says if that failed.
     func clearAll() {
         guard let model, model.clearAll() else { return }
         Task { @MainActor in
-            let outcome = await NotificationCenterClearer.clear()
-            switch outcome {
-            case .cleared(let rowsLeft):
+            switch await NotificationCenterClearer.clear() {
+            case .inPlace:
+                // The reader follows the store down by itself.
+                model.finishClear(.idle)
+                return
+            case .restarted(.cleared(let rowsLeft)):
                 // Only an empty store is a success. Rows left over are reported, never
                 // rounded up to "done".
                 model.finishClear(
                     rowsLeft == 0 ? .idle : .failed("\(rowsLeft) notifications are still in the store")
                 )
-            case .failed(let reason):
+            case .restarted(.failed(let reason)):
                 model.finishClear(.failed(reason))
             }
             // The store was emptied or replaced underneath the reader, so the cursor

@@ -99,6 +99,10 @@ public struct StoreReader {
     /// cursor. A record id can be reused after the table empties, so this, and not the id,
     /// is what says a row is new.
     private var lastPresentedAt = Date.now
+    /// The highest id passed so far, and the last delivery time shown when the ids last
+    /// started over. The cursor goes down with the store and this does not: a row that lies
+    /// before it both by id and by time is history that a restarted daemon writes back.
+    private var history = ResumePoint(recordID: 0, deliveredAt: .distantPast)
     /// The saved time has been read. A reopen in the same run goes on from its own.
     private var resumed = false
     private var lastSignature: StoreSignature?
@@ -144,8 +148,8 @@ public struct StoreReader {
         retryAt = nil
     }
 
-    /// After Clear all emptied the store. The saved cursor counts rows that are gone, so the
-    /// next open starts at the store's own newest row, like a first run.
+    /// After the restart that emptied the store. The saved cursor counts rows that are gone, so
+    /// the next open starts at the store's own newest row, like a first run.
     public mutating func resync() {
         database = nil
         cursor = -1
@@ -227,10 +231,12 @@ public struct StoreReader {
             let read = try store.withSnapshot { snapshot in
                 if opening != nil { try start(in: snapshot) }
                 outcome.position = cursor
-                let read = try snapshot.read(after: cursor, deliveredAfter: lastPresentedAt, tracked: held)
+                let read = try snapshot.read(
+                    after: cursor, history: history, deliveredAfter: lastPresentedAt, tracked: held
+                )
                 // Key names only: what tells a parser that does not match this macOS release
                 // from a store that really holds nothing.
-                let gap = read.page.rawRecords > read.page.items.count && !loggedShapeGap
+                let gap = read.page.rawRecords > read.page.items.count + read.page.oldRecords && !loggedShapeGap
                 if (opening != nil && !loggedHealth) || gap {
                     outcome.health = try? snapshot.health()
                     loggedHealth = true
@@ -248,12 +254,12 @@ public struct StoreReader {
             // The cursor moves past rows that were silenced or cannot be read, or they would be
             // read again every time.
             //
-            // A read that finds nothing leaves the cursor alone. This is the case that
-            // matters: when the notification daemon restarts it is briefly empty and
-            // then writes its history back, so zeroing here replayed the whole store
-            // as new notifications. The zero for an empty store belongs to the start
-            // of a run, where the store is empty and stays empty.
+            // The saved position never goes down: when the notification daemon restarts, the
+            // store is briefly empty and then gets its history back, and a run that starts from
+            // zero would show all of it as new.
+            let shownUntil = lastPresentedAt
             if let newest = read.page.newestRecordID { cursor = newest }
+            history.recordID = max(history.recordID, cursor)
 
             // `newer` is asked for on every read, not only when the page came back empty:
             // a row above the cursor would move the cursor along and hide a reused row
@@ -280,7 +286,13 @@ public struct StoreReader {
             for notification in outcome.fresh {
                 lastPresentedAt = max(lastPresentedAt, notification.deliveredAt)
             }
-            save(ResumePoint(recordID: cursor, deliveredAt: lastPresentedAt))
+            save(ResumePoint(recordID: history.recordID, deliveredAt: lastPresentedAt))
+            // The newest rows are gone and their ids are given out again, as after Clear all.
+            // From here the cursor finds them, in whatever order they are written.
+            if read.newestRecordID < cursor {
+                cursor = read.newestRecordID
+                history.deliveredAt = min(shownUntil, .now)
+            }
             outcome.state = change(to: .reading(readCount))
             return outcome
         } catch {
@@ -307,7 +319,8 @@ public struct StoreReader {
         resumed = true
         cursor = start.recordID
         lastPresentedAt = start.deliveredAt
-        save(start)
+        history = ResumePoint(recordID: max(saved.recordID ?? 0, start.recordID), deliveredAt: start.deliveredAt)
+        save(history)
     }
 
     /// The state, or nil when it is the one already reported.

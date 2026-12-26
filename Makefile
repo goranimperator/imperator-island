@@ -31,12 +31,13 @@ PROBE_FLAGS = $(if $(PROBES),-Xswiftc -DPROBES)
 CODESIGN      = codesign --force --options runtime --sign "$(SIGN_IDENTITY)"
 
 NOTES ?= Imperator Island shows incoming notifications as a pill that grows out of the \
-menu bar, with the whole list one gesture away. A full list now opens about twice as \
-fast. A click works anywhere on a row and anywhere on its Clear button, and a mouse \
-drag that ends on Clear only moves the row. VoiceOver can reach every row before the \
-list scrolls. The top row no longer comes back after you clear it. The update check now \
-reads version numbers with four parts, and refuses a link that leads anywhere but to \
-this app's releases.
+menu bar, with the whole list one gesture away. Clear all no longer makes the widgets on \
+the desktop blink. The island now uses Notification Center's own Clear All button, out of \
+sight, and nothing restarts. This needs Accessibility. Without it, Clear all restarts \
+Notification Center as before. Notifications that arrive in a burst after a clear are all \
+shown. A click on the only new notification in Notification Center now opens the exact \
+chat. The Try again button is no longer cut off when a clear fails while the empty list \
+is open.
 GATEKEEPER = Signed with a self-signed certificate and not notarized, so \
 Gatekeeper blocks the first launch: open the app once, choose Done, then choose Open \
 Anyway in System Settings, Privacy & Security, or run \

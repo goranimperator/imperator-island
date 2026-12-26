@@ -47,7 +47,9 @@ extension AppDelegate {
                 try? await Task.sleep(for: .seconds(12))
                 self.logger.info("probe clear: rows \(self.model?.rows.count ?? -1, privacy: .public)")
                 self.clearAll()
-                try? await Task.sleep(for: .seconds(10))
+                while self.model?.clearState == .clearing { try? await Task.sleep(for: .milliseconds(200)) }
+                // macOS writes the store some seconds later, and the reader logs what it finds.
+                try? await Task.sleep(for: .seconds(8))
                 exit(0)
             }
         }

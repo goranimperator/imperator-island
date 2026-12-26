@@ -165,6 +165,114 @@ struct StoreReaderTests {
         #expect(reader.read(tracked: { [1, 2, 3] }).vanished == [1, 2, 3])
     }
 
+    /// Notification Center hands out the ids from the start again. The store is written in
+    /// several goes, so a row can be read before one that was delivered earlier is there.
+    @Test(
+        "After the store was emptied, rows written out of their order of delivery are all shown",
+        arguments: [0, 4], [true, false]
+    )
+    func idsStartOver(secondsApart: Int64, isSeenEmpty: Bool) throws {
+        try store.insert(1...3)
+        kept.recordID = 3
+        kept.deliveredAt = Date(timeIntervalSinceReferenceDate: 800_000_003)
+        let later: Int64 = 800_000_100
+        var reader = makeReader()
+        _ = reader.read()
+        try store.exec("DELETE FROM record")
+        if isSeenEmpty { #expect(reader.read().fresh.isEmpty) }
+        try store.insert(1...1, deliveredFrom: later + 1 + secondsApart)
+        #expect(reader.read().fresh.map(\.id) == [1])
+        try store.insert(2...2, deliveredFrom: later)
+        #expect(reader.read().fresh.map(\.id) == [2])
+        try store.exec("INSERT INTO record SELECT 3, app_id, data, NULL, presented FROM record WHERE rec_id = 2")
+        #expect(reader.read().fresh.map(\.id) == [3])
+    }
+
+    @Test("A daemon that writes its history back after a restart, bit by bit, shows only what is new")
+    func historyComesBack() throws {
+        try store.insert(1...6)
+        var reader = makeReader()
+        _ = reader.read()
+        try store.exec("DELETE FROM record")
+        _ = reader.read()
+        try store.insert(1...2)
+        let back = reader.read()
+        #expect(back.fresh.isEmpty)
+        #expect(back.health == nil, "rows left out as history are no sign of a parser that fails")
+        // A new row in the middle does not let the rest of the history through.
+        try store.insert(3...3, deliveredFrom: soon)
+        #expect(reader.read().fresh.map(\.id) == [3])
+        try store.insert(4...6)
+        try store.insert(7...7, deliveredFrom: soon)
+        #expect(reader.read().fresh.map(\.id) == [7])
+        #expect(kept.recordID == 7)
+    }
+
+    @Test("What this run has shown is history too when the daemon writes it back")
+    func shownRowsComeBack() throws {
+        kept.deliveredAt = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        var reader = makeReader()
+        _ = reader.read()
+        try store.insert(1...3)
+        #expect(reader.read().fresh.map(\.id) == [1, 2, 3])
+        try store.exec("DELETE FROM record")
+        _ = reader.read()
+        try store.insert(1...3)
+        #expect(reader.read().fresh.isEmpty)
+    }
+
+    @Test("Nor does a history longer than a page let old rows through")
+    func longHistoryComesBack() throws {
+        let last = Int64(PageBacklog.limit + 60)
+        try store.insert(1...last)
+        var reader = makeReader()
+        _ = reader.read()
+        try store.exec("DELETE FROM record")
+        _ = reader.read()
+        try store.insert(1...100)
+        try store.insert(101...101, deliveredFrom: soon)
+        try store.insert(102...last)
+        let first = reader.read()
+        #expect(first.fresh.map(\.id) == [101])
+        #expect(first.readOn)
+        #expect(reader.read().fresh.isEmpty)
+    }
+
+    private enum StartingOver: CaseIterable { case wake, relaunch, afterClearAll }
+
+    /// Two looks at the empty store, as after every clear, and then a start in the middle.
+    @Test("A reader that starts over while the store is empty does not show the history either", arguments: StartingOver.allCases)
+    private func startsOverInTheMiddle(_ way: StartingOver) throws {
+        try store.insert(1...6)
+        var reader = makeReader()
+        _ = reader.read()
+        try store.exec("DELETE FROM record")
+        _ = reader.read()
+        _ = reader.read(force: true)
+        #expect(kept.recordID == 6, "a position set back to zero would show the whole history again")
+        switch way {
+        case .wake: reader.reset()
+        case .relaunch: reader = makeReader()
+        case .afterClearAll: reader.resync()
+        }
+        _ = reader.read(force: true)
+        try store.insert(1...6)
+        try store.insert(7...7, deliveredFrom: soon)
+        #expect(reader.read().fresh.map(\.id) == [7])
+    }
+
+    @Test("A clock that was set back does not hide what comes after the store was emptied")
+    func clockSetBack() throws {
+        var reader = makeReader()
+        _ = reader.read()
+        try store.insert(1...1, deliveredFrom: soon + 100_000)
+        _ = reader.read()
+        try store.exec("DELETE FROM record")
+        _ = reader.read()
+        try store.insert(1...1, deliveredFrom: soon)
+        #expect(reader.read().fresh.map(\.id) == [1])
+    }
+
     @Test("After Clear all the old position does not count")
     func afterClearAll() throws {
         try store.insert(1...3)
